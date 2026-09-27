@@ -9,6 +9,7 @@ import {
 import { NextResponse } from "next/server";
 
 import { awsClientOptions } from "@/lib/aws";
+import { parseTelemetrySummary, telemetryRuntimeSeconds } from "@/lib/agent-telemetry";
 import type {
   JobMonitorSnapshot,
   MonitoredSubagent,
@@ -333,12 +334,16 @@ export async function GET(
     }
     const jobRecord = stored.Item as JobItem;
     const jobIsFinished = job.status === "completed" || job.status === "failed";
-    const [ec2State, agentItems] = await Promise.all([
+    const [ec2State, agentItems, orchestratorTelemetryRecord] = await Promise.all([
       jobIsFinished
         ? Promise.resolve(null)
         : describeOrchestrator(ec2, job.orchestratorInstanceId),
       queryAgentItems(documents, config.stateTable, job.orchestratorInstanceId),
+      job.typeOfJob === "software_builder"
+        ? readJsonObject(s3, config.workspaceBucket, `jobs/${jobId}/orchestrator/telemetry/latest.json`)
+        : Promise.resolve(null),
     ]);
+    const orchestratorTelemetry = parseTelemetrySummary(orchestratorTelemetryRecord);
     const subagents = buildSubagents(agentItems);
     const progress = progressFor(
       job,
@@ -366,8 +371,12 @@ export async function GET(
       progress: progress.progress,
       orchestratorEc2State: ec2State,
       orchestratorError,
-      orchestratorRuntimeSeconds: integerValue(jobRecord.runtime_seconds),
-      orchestratorTotalTokens: integerValue(jobRecord.total_tokens),
+      orchestratorRuntimeSeconds: job.typeOfJob === "software_builder"
+        ? telemetryRuntimeSeconds(orchestratorTelemetry, jobIsFinished)
+        : integerValue(jobRecord.runtime_seconds),
+      orchestratorTotalTokens: job.typeOfJob === "software_builder"
+        ? orchestratorTelemetry?.usage.totalTokens ?? null
+        : integerValue(jobRecord.total_tokens),
       // A job can finish a few seconds before EventBridge reconciles the final
       // subagent termination. Keep polling until those compact rows settle.
       isTerminal: progress.isTerminal && !subagents.some(

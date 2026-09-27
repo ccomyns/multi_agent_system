@@ -163,6 +163,27 @@ class SoftwareManagerTests(unittest.TestCase):
         with self.assertRaises(ClientError):
             software.description({'output_bucket': 'bucket', 'output_prefix': 'project/agent/'})
 
+    def test_collect_missing_description_does_not_block_other_results(self):
+        rows = [dict(agent_id=name, active=False, state='TERMINATED',
+                     output_bucket='bucket', output_prefix=f'project/{name}/',
+                     result_status='completed', failure_reason=None)
+                for name in ('sw-missing', 'sw-complete')]
+        self.clients['s3'].get_object.side_effect = [
+            ClientError({'Error': {'Code': 'NoSuchKey'},
+                         'ResponseMetadata': {'HTTPStatusCode': 404}}, 'GetObject'),
+            {'Body': io.BytesIO(b'# Findings\nResults are in data.json.')},
+        ]
+        with patch.object(software, 'agents', return_value=rows):
+            response = software.dispatch({**EVENT, 'action': 'software_collect',
+                                          'agent_ids': [row['agent_id'] for row in rows]})
+        self.assertEqual(response['statusCode'], 200)
+        missing, complete = response['body']['agents']
+        self.assertEqual(missing['result_status'], 'failed')
+        self.assertEqual(missing['failure_reason'], 'Missing or invalid description.md')
+        self.assertEqual(complete['result_status'], 'completed')
+        self.assertIn('data.json', complete['description'])
+        self.assertEqual(self.clients['table'].update_item.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

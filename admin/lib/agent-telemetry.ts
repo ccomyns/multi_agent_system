@@ -41,6 +41,21 @@ export type AgentTelemetryResponse = {
   events: AgentTelemetryEvent[];
 };
 
+export function telemetryRuntimeSeconds(
+  telemetry: AgentTelemetrySummary | null,
+  isTerminal: boolean,
+  now = Date.now(),
+): number | null {
+  if (!telemetry?.codexStartedAt) return null;
+  const start = Date.parse(telemetry.codexStartedAt);
+  const end = telemetry.codexFinishedAt
+    ? Date.parse(telemetry.codexFinishedAt)
+    : isTerminal ? NaN : now;
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start
+    ? Math.floor((end - start) / 1000)
+    : null;
+}
+
 const EMPTY_USAGE: TokenUsage = {
   inputTokens: null,
   cachedInputTokens: null,

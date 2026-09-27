@@ -559,7 +559,9 @@ subagents per orchestrator. Subagents self-terminate after
 1,800 seconds (30 minutes). The AMIs use Ubuntu 24.04 because it is an operating
 system supported by Playwright.
 
-The install components request current software releases at image-build time.
+Codex is pinned to `codex_cli_version` (currently `0.156.1`, which includes
+GPT-6 Sol and Luna in its model catalog). Other install components request
+current software releases at image-build time.
 An existing AMI does not update its installed dependencies. Orchestrator
 workload and subagent image versions are separate so one can be rebuilt without
 unnecessarily rebuilding the others. Runtime changes do not change any base
@@ -568,9 +570,10 @@ hashes in the relevant launch configuration.
 The current versions are:
 
 ```hcl
-orchestrator_image_version = "1.1.7"
-software_builder_orchestrator_image_version = "1.0.1"
-agent_image_version = "1.1.5"
+codex_cli_version = "0.156.1"
+orchestrator_image_version = "1.1.8"
+software_builder_orchestrator_image_version = "1.0.4"
+agent_image_version = "1.1.6"
 ```
 
 Increment an image version only when its base recipe, baked dependencies, or

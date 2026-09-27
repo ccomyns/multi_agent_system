@@ -35,6 +35,9 @@ resource "aws_iam_role_policy" "software_subagent_manager" {
       { Effect = "Allow", Action = "ec2:DescribeInstances", Resource = "*" },
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"], Resource = aws_dynamodb_table.jobs.arn },
       { Effect = "Allow", Action = "dynamodb:GetItem", Resource = aws_dynamodb_table.github_repository_assignments.arn },
+      # GetObject needs bucket-level ListBucket to return NoSuchKey rather than
+      # AccessDenied for missing descriptions during collection and shutdown.
+      { Effect = "Allow", Action = "s3:ListBucket", Resource = aws_s3_bucket.global_memory.arn },
       { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = "${aws_s3_bucket.global_memory.arn}/*" }
     ]
   })
