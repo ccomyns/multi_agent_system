@@ -46,8 +46,6 @@ locals {
     TYPE_OF_JOB=$type_of_job
     ORCHESTRATOR_INSTANCE_ID=$instance_id
     CODEX_AUTH_SSM_PARAMETER_NAME=${local.codex_auth_ssm_parameter_name}
-    ORCHESTRATOR_MODEL=${var.orchestrator_model}
-    SUBAGENT_MODEL=${var.subagent_model}
     BOOTSTRAP_LOG_PATH=/var/log/multi-agent/orchestrator-bootstrap.log
     CODEX_LOG_PATH=/var/log/multi-agent/orchestrator-codex.log
     SOFTWARE_BUILDER_CODEX_LOG_PATH=/var/log/multi-agent/orchestrator-software-codex.log
@@ -66,6 +64,8 @@ locals {
 
     cat >> /etc/multi-agent/orchestrator.env <<ENV
     EXPECTED_SUBAGENT_COUNT=$expected_subagent_count
+    ORCHESTRATOR_MODEL=${var.orchestrator_model}
+    SUBAGENT_MODEL=${var.subagent_model}
     RUNTIME_ARTIFACT_BUCKET=${aws_s3_bucket.agent_workspace.id}
     RUNTIME_ARTIFACT_BUCKET_OWNER=${data.aws_caller_identity.current.account_id}
     ORCHESTRATOR_RUNTIME_NAME=data-mining
@@ -112,6 +112,8 @@ locals {
 
     cat >> /etc/multi-agent/orchestrator.env <<ENV
     PROJECT_CREDENTIALS_BROKER_FUNCTION_NAME=${aws_lambda_function.project_credentials_broker.function_name}
+    ORCHESTRATOR_MODEL=${var.software_builder_orchestrator_model}
+    SUBAGENT_MODEL=${var.software_builder_subagent_model}
     GIT_AUTHOR_NAME=${jsonencode(var.software_builder_git_author_name)}
     GIT_AUTHOR_EMAIL=${jsonencode(var.software_builder_git_author_email)}
     VERCEL_PUBLISHER_FUNCTION_NAME=${aws_lambda_function.vercel_publisher.function_name}

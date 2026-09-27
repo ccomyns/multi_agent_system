@@ -85,7 +85,7 @@ def spawn(event):
         raise ValueError('A valid S3 project assignment is required')
     bucket = os.environ['GLOBAL_MEMORY_BUCKET_NAME']
     prefix = f'{project}/{agent_id}/'
-    handoff = dict(job_id=job_id, task=task, model=os.environ['SUBAGENT_MODEL'], task_s3_key=prefix + '_runtime/input.json', task_s3_uri=f's3://{bucket}/{prefix}_runtime/input.json',
+    handoff = dict(job_id=job_id, task=task, model=os.environ['SOFTWARE_SUBAGENT_MODEL'], task_s3_key=prefix + '_runtime/input.json', task_s3_uri=f's3://{bucket}/{prefix}_runtime/input.json',
                    software=True, output_bucket=bucket, output_prefix=prefix, expires_at=int(time.time()) + 1800,
                    iam_name=os.environ['SOFTWARE_SUBAGENT_IAM_PREFIX'] + agent_id)
     if not base._reserve_slot(orch, agent_id, base._now(), handoff):

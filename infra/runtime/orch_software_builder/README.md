@@ -101,6 +101,10 @@ Protocol reference: https://learn.chatgpt.com/docs/app-server
 
 ## Research agents
 
+Software-builder models are configured independently of data mining:
+`software_builder_orchestrator_model` defaults to `gpt-6-sol`, and
+`software_builder_subagent_model` defaults to `gpt-6-luna`.
+
 Built-in Codex delegation is disabled with `features.multi_agent = false` in
 the generated configuration and an app-server command-line override. The
 orchestrator is instructed to delegate exclusively through the `software_agents`

@@ -49,6 +49,7 @@ resource "aws_lambda_function" "subagent_manager" {
       SUBAGENT_SUBNET_ID                       = aws_subnet.public.id
       SUBAGENT_TTL_SECONDS                     = tostring(var.subagent_ttl_seconds)
       SUBAGENT_MODEL                           = var.subagent_model
+      SOFTWARE_SUBAGENT_MODEL                  = var.software_builder_subagent_model
       SUBAGENT_RUNTIME_NAME                    = "data-mining"
       SUBAGENT_RUNTIME_S3_KEY                  = aws_s3_object.subagent_runtime.key
       SUBAGENT_RUNTIME_SHA256                  = data.archive_file.subagent_runtime.output_sha256

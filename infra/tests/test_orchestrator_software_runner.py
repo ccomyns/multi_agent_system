@@ -549,7 +549,7 @@ class SoftwareOrchestratorRunnerTests(unittest.TestCase):
         run.auth_parameter = "/project/codex/auth-json"
         run.database_parameter_prefix = "/project/database/postgresql"
         run.selected_database_name = ""
-        run.orchestrator_model = "gpt-5.6-terra"
+        run.orchestrator_model = "gpt-6-sol"
         run.token_broker_function = "github-token-broker"
         run.subagent_manager_function = "subagent-manager"
         run.project_broker_function = "project-credentials-broker"

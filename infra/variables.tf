@@ -156,6 +156,18 @@ variable "subagent_model" {
   default     = "gpt-5.6-luna"
 }
 
+variable "software_builder_orchestrator_model" {
+  description = "Codex model used by the software-builder orchestrator."
+  type        = string
+  default     = "gpt-6-sol"
+}
+
+variable "software_builder_subagent_model" {
+  description = "Codex model used by software-builder research subagents."
+  type        = string
+  default     = "gpt-6-luna"
+}
+
 variable "codex_cli_version" {
   description = "Exact Codex CLI version baked into orchestrator and subagent AMIs."
   type        = string

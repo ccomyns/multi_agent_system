@@ -14,7 +14,7 @@ ENV = {
     'STATE_TABLE_NAME': 'state', 'JOBS_TABLE_NAME': 'jobs',
     'GITHUB_REPOSITORY_ASSIGNMENTS_TABLE_NAME': 'assignments',
     'GLOBAL_MEMORY_BUCKET_NAME': 'actual-memory-bucket',
-    'SUBAGENT_MODEL': 'test-model', 'SOFTWARE_SUBAGENT_IAM_PREFIX': 'test-sw-',
+    'SUBAGENT_MODEL': 'mining-model', 'SOFTWARE_SUBAGENT_MODEL': 'gpt-6-luna', 'SOFTWARE_SUBAGENT_IAM_PREFIX': 'test-sw-',
     'SOFTWARE_SUBAGENT_BOUNDARY_ARN': 'arn:aws:iam::123:policy/boundary',
 }
 JOB = {'job_id': 'job_abc1_1234abcd', 'type_of_job': 'software_builder', 'status': 'running', 'orchestrator_instance_id': 'i-parent'}
@@ -90,7 +90,7 @@ class SoftwareManagerTests(unittest.TestCase):
         with patch.object(software, 'create_profile') as profile, patch.object(handler, '_launch_instance', return_value='i-worker') as launch:
             result = software.spawn({**EVENT, 'output_prefix': 'other/', 'model': 'untrusted', 'project_name': 'other'})['body']
             handoff = launch.call_args.args[2]
-            self.assertEqual(handoff['model'], 'test-model')
+            self.assertEqual(handoff['model'], 'gpt-6-luna')
             self.assertEqual(handoff['output_prefix'], f"Healthcare Research/{result['agent_id']}/")
             self.assertAlmostEqual(handoff['expires_at'], time.time() + 1800, delta=3)
             self.clients['table'].get_item.return_value = {'Item': {**handoff, 'state': 'RUNNING'}}
