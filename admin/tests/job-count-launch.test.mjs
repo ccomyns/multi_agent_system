@@ -36,7 +36,7 @@ function harness(extract) {
     "@/lib/aws": { awsClientOptions: () => ({}) },
     "@/lib/jobs": load("../lib/jobs.ts"),
     "@/lib/task-count": { TaskCountError, extractExpectedSubagentCount: async (prompt) => extract(prompt, TaskCountError) },
-    "@/lib/github-repositories": {}, "@/lib/project-uploads": {}, "@/lib/databases": {},
+    "@/lib/github-repositories": {}, "@/lib/project-uploads": {}, "@/lib/databases": {}, "@/lib/software-prompts": { isSoftwarePrompts: () => false },
     "@aws-sdk/lib-dynamodb": { ...require("@aws-sdk/lib-dynamodb"), DynamoDBDocumentClient: { from: () => documents } },
     "@aws-sdk/client-ec2": { ...require("@aws-sdk/client-ec2"), EC2Client },
   }, { process: { env: {

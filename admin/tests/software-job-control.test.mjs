@@ -74,7 +74,7 @@ function harness(status = "running", type = "software_builder", completeDuringEn
   };
   function load(relative) {
     const source = ts.transpileModule(readFileSync(path.join(__dirname, "..", relative), "utf8"), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
     }).outputText;
     const exports = {};
     vm.runInNewContext(source, {
@@ -90,6 +90,8 @@ function harness(status = "running", type = "software_builder", completeDuringEn
     });
     return exports;
   }
+  stubs["./software-prompt-defaults.json"] = JSON.parse(readFileSync(path.join(__dirname, "../lib/software-prompt-defaults.json"), "utf8"));
+  stubs["@/lib/software-prompts"] = load("lib/software-prompts.ts");
   stubs["@/lib/jobs"] = load("lib/jobs.ts");
   return { route: load("app/api/jobs/route.ts"), calls, item: () => item };
 }
@@ -99,6 +101,7 @@ function launchRequest(reprompt, typeOfJob = "software_builder") {
   return new Request("http://localhost/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jobId: "job_abc1_1234abcd", originalTask: "Build a dashboard", typeOfJob,
       projectName: typeOfJob === "software_builder" ? "research" : undefined,
+      systemPrompts: typeOfJob === "software_builder" ? { orchestrator: "Orchestrator instructions", subagent: "Worker instructions" } : undefined,
       githubRepositoryId: typeOfJob === "software_builder" ? 123 : undefined, reprompt }) });
 }
 
@@ -178,4 +181,25 @@ test("missing, null, empty, and whitespace REPROMPT are stored as null for singl
   const response = await route.POST(new Request(request.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
   assert.equal(response.status, 400);
   assert.ok(!calls.some((call) => ["TransactWriteCommand", "RunInstancesCommand"].includes(call.name)));
+});
+
+
+test("job snapshots system prompts separately from task and REPROMPT", async () => {
+  const { route, item } = harness();
+  assert.equal((await route.POST(launchRequest("Continue researching"))).status, 201);
+  assert.equal(item().original_task, "Build a dashboard");
+  assert.equal(item().reprompt, "Continue researching");
+  assert.equal(item().orchestrator_system_prompt, "Orchestrator instructions");
+  assert.equal(item().subagent_system_prompt, "Worker instructions");
+});
+
+test("invalid system prompts cannot launch instances", async () => {
+  for (const systemPrompts of [null, {}, { orchestrator: " ", subagent: "ok" }, { orchestrator: "ok", subagent: "x".repeat(30001) }]) {
+    const { route, calls } = harness();
+    const request = launchRequest("");
+    const body = { ...await request.json(), systemPrompts };
+    const response = await route.POST(new Request(request.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+    assert.equal(response.status, 400);
+    assert.equal(calls.length, 0);
+  }
 });

@@ -241,7 +241,7 @@ class SoftwareConversation:
                         prompt += "\n\nActive subagents:\n" + json.dumps({
                             "active_count": len(active_agents), "agents": active_agents,
                         }, ensure_ascii=False)
-                    if not wrapping and not active_agents and self.reprompt:
+                    if not wrapping and not first and self.reprompt:
                         prompt += "\n\nUser REPROMPT (overarching goal):\n" + self.reprompt
                     if wrapping:
                         if "agent_results" not in self.state:

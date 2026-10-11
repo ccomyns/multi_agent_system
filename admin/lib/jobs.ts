@@ -179,6 +179,7 @@ export async function requestJobLaunch(
   projectName?: string,
   databaseName?: string,
   reprompt?: string,
+  systemPrompts?: { orchestrator: string; subagent: string },
 ): Promise<Job> {
   let request: RequestInit;
   if (anchorFile) {
@@ -200,6 +201,7 @@ export async function requestJobLaunch(
         projectName,
         databaseName,
         reprompt,
+        systemPrompts,
       }),
     };
   }

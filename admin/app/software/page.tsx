@@ -12,6 +12,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Sidebar } from "@/components/sidebar";
+import { SoftwarePromptEditors } from "@/components/software-prompt-editors";
+import type { SoftwarePrompts } from "@/lib/software-prompts";
 import { DatabaseControls, type DatabaseSelection } from "@/components/database-controls";
 import { isDatabaseSummary } from "@/lib/database-types";
 import {
@@ -59,6 +61,7 @@ export default function SoftwareBuilderPage() {
   const router = useRouter();
   const [idea, setIdea] = useState("");
   const [reprompt, setReprompt] = useState("");
+  const [systemPrompts, setSystemPrompts] = useState<SoftwarePrompts | null>(null);
   const [database, setDatabase] = useState<DatabaseSelection | null>(null);
   const [contextOpen, setContextOpen] = useState(false);
   const [repositoryPickerOpen, setRepositoryPickerOpen] = useState(false);
@@ -345,6 +348,7 @@ export default function SoftwareBuilderPage() {
     const originalTask = idea.trim();
     if (
       !originalTask ||
+      !systemPrompts ||
       submitting ||
       activeJob ||
       (!pendingRepository && !selectedRepository) ||
@@ -446,6 +450,7 @@ export default function SoftwareBuilderPage() {
         project || undefined,
         database?.name,
         reprompt.trim(),
+        systemPrompts ?? undefined,
       );
       setIdea("");
       setSubmitNotice(
@@ -773,6 +778,7 @@ export default function SoftwareBuilderPage() {
                     disabled={submitting || Boolean(activeJob)}
                     onChange={(event) => setReprompt(event.target.value)}
                   />
+                  <SoftwarePromptEditors onChange={setSystemPrompts} disabled={submitting} />
                   {submitError || jobsError ? (
                     <div className="software-repository-submit-state is-error" role="alert">
                       {submitError ?? jobsError}
@@ -790,6 +796,7 @@ export default function SoftwareBuilderPage() {
                 disabled={
                   submitting ||
                   !jobsHydrated ||
+                  !systemPrompts ||
                   Boolean(activeJob) ||
                   idea.trim().length === 0 ||
                   (!pendingRepository && !selectedRepository) ||

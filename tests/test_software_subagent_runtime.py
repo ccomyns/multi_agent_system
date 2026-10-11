@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import tomllib
 import os
 from pathlib import Path
 import sys
@@ -35,7 +36,7 @@ class WorkerTests(unittest.TestCase):
 
     def run_worker(self, root, execute, valid, deadline=None):
         s3, ssm, telemetry = Mock(), Mock(), Mock()
-        s3.get_object.return_value = {'Body': io.BytesIO(json.dumps({'task': 'Research trial results'}).encode())}
+        s3.get_object.return_value = {'Body': io.BytesIO(json.dumps({'task': 'Research trial results', 'system_prompt': 'Custom worker instructions for {{global_memory_bucket}}/{{output_prefix}}.\nPreserve literal {braces} and "quotes".'}).encode())}
         ssm.get_parameter.return_value = {'Parameter': {'Value': '{}'}}
         environment = {'GLOBAL_MEMORY_BUCKET_NAME': 'memory', 'OUTPUT_PREFIX': 'project/agent/', 'SUBAGENT_EXPIRES_AT': str(deadline or int(time.time()) + 1800), 'JOB_ID': 'job_abc1_1234abcd', 'AGENT_ID': 'sw-one', 'ORCHESTRATOR_INSTANCE_ID': 'i-parent', 'TASK_S3_KEY': 'project/agent/_runtime/input.json', 'CODEX_AUTH_SSM_PARAMETER_NAME': '/codex', 'SUBAGENT_MODEL': 'model', 'SUBAGENT_INSTANCE_ID': 'i-child'}
         with patch.dict(os.environ, environment), patch.object(worker, 'WORK_DIR', root), patch.object(worker.boto3, 'client', side_effect=lambda service: s3 if service == 's3' else ssm), patch.object(worker, 'TelemetryRecorder', return_value=telemetry), patch.object(worker.signal, 'signal'), patch.object(worker, 'execute', execute), patch.object(worker, 'valid_description', valid), patch.object(worker.time, 'sleep'):
@@ -63,6 +64,17 @@ class WorkerTests(unittest.TestCase):
                 'project/agent/_runtime/termination/request.json',
             ])
             self.assertEqual(json.loads(s3.put_object.call_args_list[0].kwargs['Body'])['attempts'], 2)
+
+    def test_system_prompt_is_configured_separately_from_user_task(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            execute = Mock(return_value=(0, 'thread-1'))
+            result, _, _ = self.run_worker(root, execute, Mock(return_value=True))
+            self.assertEqual(result, 0)
+            config = tomllib.loads((root / '.codex/config.toml').read_text())
+            self.assertEqual(config['developer_instructions'],
+                             'Custom worker instructions for memory/project/agent/.\nPreserve literal {braces} and "quotes".')
+            self.assertEqual(execute.call_args.args[0][-1], 'Research trial results')
 
     def test_nonzero_exit_retries_even_with_description(self):
         with tempfile.TemporaryDirectory() as temp:

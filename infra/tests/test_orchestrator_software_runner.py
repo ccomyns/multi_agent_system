@@ -591,6 +591,7 @@ class SoftwareOrchestratorRunnerTests(unittest.TestCase):
         )
         run.original_auth = ""
         run.reprompt = "Keep improving the dashboard."
+        run.orchestrator_system_prompt = json.loads((Path(__file__).resolve().parents[2] / "admin/lib/software-prompt-defaults.json").read_text())["orchestrator"]
         run.database_url = "postgresql://user:password@database.example.com:5432/app"
         run.repository_id = None
         run.repository_full_name = None
@@ -677,6 +678,7 @@ class SoftwareOrchestratorRunnerTests(unittest.TestCase):
                     "orchestrator_instance_id": {"S": run.orchestrator_instance_id},
                     "original_task": {"S": "Build a small API."},
                     "reprompt": {"S": "Keep improving API reliability."},
+                    "orchestrator_system_prompt": {"S": "Custom orchestrator rules"},
                 }
             }
             self.assertEqual(
@@ -684,6 +686,7 @@ class SoftwareOrchestratorRunnerTests(unittest.TestCase):
                 "Build a small API.",
             )
             self.assertEqual(run.reprompt, "Keep improving API reliability.")
+            self.assertEqual(run.orchestrator_system_prompt, "Custom orchestrator rules")
             self.assertFalse(run.end_requested())
             run.ddb.get_item.return_value["Item"]["end_requested_at"] = {"S": "2026-09-14T12:00:00Z"}
             self.assertTrue(run.end_requested())

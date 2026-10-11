@@ -71,6 +71,9 @@ def spawn(event):
     supplied_task = event.get('task')
     if not isinstance(supplied_task, str):
         raise ValueError('Task must be a string')
+    system_prompt = job.get('subagent_system_prompt')
+    if not isinstance(system_prompt, str) or not system_prompt.strip():
+        raise ValueError('Job has no subagent_system_prompt')
     task = supplied_task.strip()
     if not task or len(task) > base._MAX_TASK_LENGTH:
         raise ValueError('Task must contain 1-12000 characters')
@@ -85,7 +88,7 @@ def spawn(event):
         raise ValueError('A valid S3 project assignment is required')
     bucket = os.environ['GLOBAL_MEMORY_BUCKET_NAME']
     prefix = f'{project}/{agent_id}/'
-    handoff = dict(job_id=job_id, task=task, model=os.environ['SOFTWARE_SUBAGENT_MODEL'], task_s3_key=prefix + '_runtime/input.json', task_s3_uri=f's3://{bucket}/{prefix}_runtime/input.json',
+    handoff = dict(job_id=job_id, task=task, system_prompt=system_prompt, model=os.environ['SOFTWARE_SUBAGENT_MODEL'], task_s3_key=prefix + '_runtime/input.json', task_s3_uri=f's3://{bucket}/{prefix}_runtime/input.json',
                    software=True, output_bucket=bucket, output_prefix=prefix, expires_at=int(time.time()) + 1800,
                    iam_name=os.environ['SOFTWARE_SUBAGENT_IAM_PREFIX'] + agent_id)
     if not base._reserve_slot(orch, agent_id, base._now(), handoff):

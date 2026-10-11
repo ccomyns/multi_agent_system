@@ -95,7 +95,7 @@ class SoftwareConversationTests(unittest.TestCase):
                 resumed = self.make_loop(root, Mock(side_effect=AssertionError("must not restart")), lambda: False, reprompt)
                 resumed.run()
 
-    def test_active_agents_replace_reprompt_until_no_agents_remain(self):
+    def test_continuation_includes_reprompt_and_active_agent_context(self):
         client = FakeClient()
         agent = {"agent_id": "sw-one", "task": "Gather trial data", "state": "PROVISIONING", "output_uri": "s3://memory/project/sw-one/"}
         with tempfile.TemporaryDirectory() as temp:
@@ -104,8 +104,8 @@ class SoftwareConversationTests(unittest.TestCase):
             loop.run()
             prompts = [p["input"][0]["text"] for m, p in client.calls if m == "turn/start"]
             self.assertEqual(len(prompts), 4)
-            self.assertIn(loop.reprompt, prompts[0])
-            self.assertNotIn(loop.reprompt, prompts[1])
+            self.assertNotIn(loop.reprompt, prompts[0])
+            self.assertIn(loop.reprompt, prompts[1])
             self.assertNotIn(module.CONTINUE_PROMPT, prompts[1])
             self.assertIn('"active_count": 1', prompts[1])
             self.assertIn("Gather trial data", prompts[1])
@@ -137,7 +137,7 @@ class SoftwareConversationTests(unittest.TestCase):
             loop.run()
             prompt = next(p["input"][0]["text"] for m, p in second.calls if m == "turn/start")
             self.assertIn("sw-live", prompt)
-            self.assertNotIn(loop.reprompt, prompt)
+            self.assertIn(loop.reprompt, prompt)
             self.assertTrue(any(m == "thread/resume" for m, _ in second.calls))
 
     def test_inventory_failure_never_dispatches_reprompt_as_if_no_agents(self):
@@ -229,7 +229,7 @@ class SoftwareConversationTests(unittest.TestCase):
             prompts = [params for method, params in client.calls if method == "turn/start"]
             self.assertEqual(len(prompts), 3)
             self.assertTrue(all(p["threadId"] == "thread-persistent" for p in prompts))
-            self.assertIn(loop.reprompt, prompts[0]["input"][0]["text"])
+            self.assertNotIn(loop.reprompt, prompts[0]["input"][0]["text"])
             self.assertIn(loop.reprompt, prompts[1]["input"][0]["text"])
             self.assertIn(loop.task, prompts[1]["input"][0]["text"])
             self.assertIn("The user clicked End Job", prompts[2]["input"][0]["text"])

@@ -80,3 +80,6 @@ temp/
 
 
 /test_data/*
+
+# Local image classification workspace and results
+/substack_filtering/

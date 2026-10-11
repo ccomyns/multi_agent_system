@@ -4765,3 +4765,38 @@ a.project-resource:hover { background: #f3f7fd; }
 .project-file-panel a.result-file-name { text-decoration: none; color: var(--blue); }
 .project-file-label { cursor: text; }
 .project-parent-link { display: inline-flex; align-items: center; gap: 7px; color: var(--blue); font-size: 12px; margin: 0 0 16px; text-decoration: none; }
+/* Explicit-save editors for software-builder instructions. */
+.software-system-prompt-controls { margin-top: 16px; }
+.software-system-prompt-buttons { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.software-system-prompt-buttons > button {
+  border: 1px solid var(--blue); border-radius: 6px; background: var(--blue);
+  color: #ffffff; padding: 10px 12px; font: inherit; font-size: 11px;
+  letter-spacing: .05em; cursor: pointer; max-width: 100%;
+}
+.software-system-prompt-buttons > button:first-child { justify-self: end; }
+.software-system-prompt-buttons > button:last-child { justify-self: start; }
+.software-system-prompt-buttons > button:disabled { opacity: .5; cursor: wait; }
+.software-system-prompt-controls > p { font-size: 12px; color: var(--text-muted); }
+.software-system-prompt-dialog {
+  width: min(900px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
+  margin: auto; padding: 24px; border: 1px solid var(--border-strong); border-radius: 12px;
+  background: var(--surface); color: var(--text-strong); box-shadow: 0 24px 80px #0009;
+}
+.software-system-prompt-dialog::backdrop { background: #000a; }
+.software-system-prompt-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.software-system-prompt-dialog h2 { margin: 0; font-size: 14px; letter-spacing: .06em; }
+.software-system-prompt-dialog .system-prompt-close {
+  display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px;
+  background: var(--red-soft); color: var(--red); border: 1px solid var(--red); border-radius: 6px; cursor: pointer;
+}
+.software-system-prompt-dialog p { font-size: 13px; color: var(--text-muted); }
+.software-system-prompt-dialog .system-prompt-template-help { font-size: 12px; }
+.software-system-prompt-dialog textarea {
+  display: block; width: 100%; height: min(52dvh, 520px); min-height: 180px;
+  resize: vertical; padding: 16px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface-muted); color: var(--text-strong); font: 13px/1.65 ui-monospace, monospace;
+}
+.software-system-prompt-dialog textarea:focus { outline: 2px solid var(--blue); outline-offset: 2px; }
+.software-system-prompt-dialog footer { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; gap: 16px; }
+.software-system-prompt-dialog footer > span { color: var(--text-muted); font-size: 12px; }
+.software-system-prompt-dialog .system-prompt-error, .software-system-prompt-controls .system-prompt-error { color: var(--red); }

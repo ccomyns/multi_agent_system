@@ -26,6 +26,7 @@ import type { Job, JobStatus, JobType, JobsSnapshot } from "@/lib/jobs";
 import { DEFAULT_JOB_TYPE, isJobType, JOB_ID_PATTERN } from "@/lib/jobs";
 import { projectNameError } from "@/lib/project-uploads";
 import { listDatabases } from "@/lib/databases";
+import { isSoftwarePrompts } from "@/lib/software-prompts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,6 +51,7 @@ type LaunchJobRequest = {
   jobId?: unknown;
   originalTask?: unknown;
   reprompt?: unknown;
+  systemPrompts?: unknown;
   projectName?: unknown;
   databaseName?: unknown;
   typeOfJob?: unknown;
@@ -384,6 +386,13 @@ export async function POST(request: Request) {
     return errorResponse(`reprompt must be a string of at most ${MAX_TASK_LENGTH} characters for a software-builder job.`, 400);
   }
   const reprompt = typeof input.reprompt === "string" ? input.reprompt.trim() : "";
+  const systemPrompts = input.systemPrompts;
+  if (typeOfJob === "software_builder" && !isSoftwarePrompts(systemPrompts)) {
+    return errorResponse("Valid orchestrator and subagent system prompts are required.", 400);
+  }
+  if (typeOfJob !== "software_builder" && systemPrompts != null) {
+    return errorResponse("System prompts are only supported for software-builder jobs.", 400);
+  }
   if (typeOfJob === "data_mining" && input.githubRepositoryId !== undefined) {
     return errorResponse(
       "githubRepositoryId is only valid for software-builder jobs.",
@@ -529,6 +538,10 @@ export async function POST(request: Request) {
                 job_id: jobId,
                 original_task: originalTask,
                 ...(typeOfJob === "software_builder" ? { reprompt: reprompt || null } : {}),
+                ...(typeOfJob === "software_builder" && isSoftwarePrompts(systemPrompts) ? {
+                  orchestrator_system_prompt: systemPrompts.orchestrator,
+                  subagent_system_prompt: systemPrompts.subagent,
+                } : {}),
                 expected_subagent_count: expectedSubagentCount,
                 database_name: databaseName,
                 type_of_job: typeOfJob,

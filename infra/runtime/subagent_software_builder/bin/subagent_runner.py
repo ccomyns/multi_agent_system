@@ -1,6 +1,7 @@
 """Run a research task, resuming until its S3 description exists or time expires."""
 import json
 import os
+import re
 from pathlib import Path
 import selectors
 import signal
@@ -113,7 +114,14 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     try:
         telemetry.record('runner_started', 'Software research subagent started')
-        task = json.loads(s3.get_object(Bucket=bucket, Key=os.environ['TASK_S3_KEY'])['Body'].read())['task']
+        assignment = json.loads(s3.get_object(Bucket=bucket, Key=os.environ['TASK_S3_KEY'])['Body'].read())
+        task = assignment['task']
+        system_prompt = assignment['system_prompt']
+        if not isinstance(system_prompt, str) or not system_prompt.strip():
+            raise ValueError('Assignment has no system_prompt')
+        values = {'global_memory_bucket': bucket, 'output_prefix': prefix}
+        system_prompt = re.sub(r'\{\{(global_memory_bucket|output_prefix)\}\}',
+                               lambda match: values[match.group(1)], system_prompt)
         home = (WORK_DIR / ".codex")
         home.mkdir(mode=0o700, exist_ok=True)
         auth = boto3.client('ssm').get_parameter(Name=os.environ['CODEX_AUTH_SSM_PARAMETER_NAME'], WithDecryption=True)['Parameter']['Value']
@@ -122,22 +130,11 @@ def main():
         os.environ['CODEX_HOME'] = str(home)
         os.environ['PLAYWRIGHT_BROWSERS_PATH'] = '/opt/ms-playwright'
         os.environ['PATH'] = '/opt/multi-agent/venv/bin:/usr/local/bin:/usr/bin:/bin'
-        (home / 'config.toml').write_text('cli_auth_credentials_store = "file"\nweb_search = "live"\n')
-        prompt = f'''You are a data-gathering subagent. Complete this task:\n{task}\n
-You have Playwright and Chromium. You have no application GitHub repository, RDS,
-or Vercel access. Your only writable S3 location is s3://{bucket}/{prefix}.
-Read access is limited to this same folder (plus runtime/auth bootstrap resources).
-Upload all data you gather as valid UTF-8 JSON files with .json extensions directly
-to s3://{bucket}/{prefix}. Choose a JSON structure appropriate to the task and
-include source references where available. Do not leave gathered data only on the
-VM or in your final response. Keep full S3 keys, including the project and agent
-prefixes, in any metadata you produce.
-Before finishing, upload a nonempty UTF-8 description.md (at most 1 MiB) to
-s3://{bucket}/{prefix}description.md explaining what you did, findings, sources,
-output files and limitations. List the uploaded JSON files and explain their
-structure in description.md. Do not put deliverables in the reserved _runtime/ folder.
-Your total deadline, including corrective retries, is 30 minutes from allocation.
-'''
+        (home / 'config.toml').write_text(
+            'cli_auth_credentials_store = "file"\nweb_search = "live"\n'
+            + 'developer_instructions = ' + json.dumps(system_prompt, ensure_ascii=False) + '\n'
+        )
+        prompt = task
         session_file = (WORK_DIR / ".codex-session")
         session = session_file.read_text().strip() if session_file.exists() else None
         attempt = 0

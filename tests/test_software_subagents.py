@@ -17,7 +17,7 @@ ENV = {
     'SUBAGENT_MODEL': 'mining-model', 'SOFTWARE_SUBAGENT_MODEL': 'gpt-6-luna', 'SOFTWARE_SUBAGENT_IAM_PREFIX': 'test-sw-',
     'SOFTWARE_SUBAGENT_BOUNDARY_ARN': 'arn:aws:iam::123:policy/boundary',
 }
-JOB = {'job_id': 'job_abc1_1234abcd', 'type_of_job': 'software_builder', 'status': 'running', 'orchestrator_instance_id': 'i-parent'}
+JOB = {'job_id': 'job_abc1_1234abcd', 'type_of_job': 'software_builder', 'status': 'running', 'orchestrator_instance_id': 'i-parent', 'subagent_system_prompt': 'Saved worker rules'}
 EVENT = {'action': 'software_spawn', 'job_id': JOB['job_id'], 'orchestrator_id': 'i-parent', 'task': 'Find clinical trial data'}
 
 
@@ -91,6 +91,9 @@ class SoftwareManagerTests(unittest.TestCase):
             result = software.spawn({**EVENT, 'output_prefix': 'other/', 'model': 'untrusted', 'project_name': 'other'})['body']
             handoff = launch.call_args.args[2]
             self.assertEqual(handoff['model'], 'gpt-6-luna')
+            self.assertEqual(handoff['system_prompt'], JOB['subagent_system_prompt'])
+            uploaded = json.loads(self.clients['s3'].put_object.call_args.kwargs['Body'])
+            self.assertEqual(uploaded['system_prompt'], JOB['subagent_system_prompt'])
             self.assertEqual(handoff['output_prefix'], f"Healthcare Research/{result['agent_id']}/")
             self.assertAlmostEqual(handoff['expires_at'], time.time() + 1800, delta=3)
             self.clients['table'].get_item.return_value = {'Item': {**handoff, 'state': 'RUNNING'}}
