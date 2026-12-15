@@ -7,9 +7,9 @@ import ts from "typescript";
 const require = createRequire(import.meta.url);
 function load(path, imports = {}) {
   const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
-  const module = { exports: {} };
-  vm.runInNewContext(outputText, { module, exports: module.exports, require: (name) => imports[name] ?? require(name) });
-  return module.exports;
+  const testModule = { exports: {} };
+  vm.runInNewContext(outputText, { module: testModule, exports: testModule.exports, require: (name) => imports[name] ?? require(name) });
+  return testModule.exports;
 }
 const types = load("../lib/project-uploads.ts");
 const storage = load("../lib/project-storage.ts", { "@/lib/project-uploads": types });

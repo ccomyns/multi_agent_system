@@ -69,18 +69,17 @@ export function SoftwarePromptEditors({ onChange, disabled }: {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const buttons = useRef<Partial<Record<SoftwarePromptRole, HTMLButtonElement | null>>>({});
-  const load = useCallback(async () => {
-    try {
-      const response = await fetch("/api/software-prompts", { cache: "no-store" });
+  const load = useCallback(() => {
+    return fetch("/api/software-prompts", { cache: "no-store" }).then(async (response) => {
       const payload: unknown = await response.json();
       if (!response.ok || !isSoftwarePrompts(payload)) throw new Error("Could not load system prompts.");
       setPrompts(payload);
       setError(null);
       onChange(payload);
-    } catch (caught) {
+    }).catch((caught) => {
       setError(caught instanceof Error ? caught.message : "Could not load system prompts.");
       onChange(null);
-    }
+    });
   }, [onChange]);
   useEffect(() => { void load(); }, [load]);
   function close() {
