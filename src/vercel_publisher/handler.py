@@ -568,9 +568,9 @@ def _deployment_summary(
             and candidate not in aliases
         ):
             aliases.append(candidate)
-    preferred_alias = next(
+    preferred_alias = min(
         (alias for alias in aliases if alias.endswith(".vercel.app")),
-        aliases[0] if aliases else None,
+        key=len, default=aliases[0] if aliases else None,
     )
     deployment_url = deployment.get("url")
     if not isinstance(deployment_url, str) or not re.fullmatch(

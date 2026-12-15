@@ -743,6 +743,37 @@ default_tools_approval_mode = "approve"
             ServerSideEncryption="AES256",
         )
 
+    def capture_website_preview(self) -> None:
+        """Capture the final published site without making a preview a condition of success."""
+        try:
+            item = self.ddb.get_item(
+                TableName=self.jobs_table, Key={"pk": {"S": self.job_pk}},
+                ProjectionExpression="published_website", ConsistentRead=True,
+            ).get("Item", {})
+            website = item.get("published_website", {}).get("M", {})
+            url = string_attribute(website, "url")
+            if not url:
+                return
+            image = subprocess.run(
+                ["/usr/local/bin/node", str(Path(__file__).with_name("website-preview.cjs")), url],
+                env={
+                    "PATH": "/usr/local/bin:/usr/bin:/bin",
+                    "NODE_PATH": "/usr/local/lib/node_modules",
+                    "PLAYWRIGHT_BROWSERS_PATH": "/opt/ms-playwright",
+                    "HOME": "/var/lib/multi-agent",
+                },
+                capture_output=True, check=True, timeout=35,
+            ).stdout
+            if not image.startswith(b"\xff\xd8") or len(image) > 2_000_000:
+                raise ValueError("Invalid website preview")
+            self.s3.put_object(
+                Bucket=self.workspace_bucket, Key=f"jobs/{self.job_id}/orchestrator/preview.jpg",
+                ContentType="image/jpeg", ServerSideEncryption="AES256",
+                Metadata={"website": url}, Body=image,
+            )
+        except Exception:
+            LOG.exception("Website preview unavailable for %s", self.job_id)
+
     def finish_job(self, status: str) -> None:
         finished_at = utc_now()
         self.ddb.transact_write_items(
@@ -885,6 +916,7 @@ def main() -> int:
         )
         run.telemetry.publish_raw_events(strict=True)
         run.telemetry.publish(strict=True)
+        run.capture_website_preview()
         run.upload_status("completed", result=result, **output_uris)
         run.finish_job("completed")
         run.upload_terminal_marker("completed")

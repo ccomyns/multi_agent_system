@@ -20,7 +20,7 @@ export function SavedJobs() {
         </div>
         <Link
           className="primary-button"
-          href={activeJob ? jobDetailHref(activeJob) : "/software"}
+          href={activeJob ? jobDetailHref(activeJob) : "/software/new"}
         >
           <BriefcaseBusiness size={15} aria-hidden="true" />
           {activeJob ? "View active job" : "Create a job"}

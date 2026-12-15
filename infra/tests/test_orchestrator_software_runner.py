@@ -542,6 +542,36 @@ class SoftwareOrchestratorRunnerTests(unittest.TestCase):
         run.codex_log.write_text("", encoding="utf-8")
         return run
 
+    def test_website_preview_uses_published_url_and_private_job_storage(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            run = self.make_run(Path(temporary))
+            url = "https://example.vercel.app"
+            run.ddb.get_item.return_value = {"Item": {"published_website": {"M": {"url": {"S": url}}}}}
+            image = bytes([255, 216, 255, 217])
+            with patch.object(subprocess, "run", return_value=Mock(stdout=image)) as capture:
+                run.capture_website_preview()
+            self.assertEqual(capture.call_args.args[0][-1], url)
+            self.assertNotIn("AWS_SECRET_ACCESS_KEY", capture.call_args.kwargs["env"])
+            run.s3.put_object.assert_called_once_with(
+                Bucket=run.workspace_bucket, Key=f"jobs/{run.job_id}/orchestrator/preview.jpg",
+                Body=image, ContentType="image/jpeg", Metadata={"website": url},
+                ServerSideEncryption="AES256",
+            )
+
+    def test_missing_publication_or_failed_capture_does_not_block_completion(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "run") as capture:
+            run = self.make_run(Path(temporary))
+            run.ddb.get_item.return_value = {"Item": {}}
+            run.capture_website_preview()
+            capture.assert_not_called()
+            run.ddb.get_item.return_value = {"Item": {"published_website": {
+                "M": {"url": {"S": "https://example.vercel.app"}},
+            }}}
+            capture.side_effect = subprocess.TimeoutExpired("node", 35)
+            with self.assertLogs(runner_module.LOG, level="ERROR"):
+                run.capture_website_preview()
+            run.s3.put_object.assert_not_called()
+
     def test_database_credentials_are_brokered_and_stored_outside_repository(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             run = self.make_run(Path(temporary))

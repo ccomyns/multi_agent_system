@@ -1,6 +1,7 @@
 # Multi-Agent Software Builder
 
-The admin console opens at `/software`. Choose or create a GitHub repository
+The admin console opens the website library at `/software`. Select **New project**
+to open the builder at `/software/new`. Choose or create a GitHub repository
 and S3 project, optionally select a managed PostgreSQL database, then submit
 the task and system prompts. A launch starts a billable EC2 instance.
 
@@ -22,6 +23,17 @@ the orchestrator can publish before releasing the lock.
 - `src/` contains the credential brokers, publisher and agent lifecycle Lambdas.
 
 ## Admin console
+
+The website library reads all completed software jobs with a published website.
+Each Vercel project appears once, sorted by its latest publication date. Open a
+card to visit the site, or use its history icon to inspect the associated job.
+The library refreshes every minute while visible and when returning to the tab.
+
+The orchestrator uses its installed Playwright browser to capture the published
+Vercel homepage before marking a run complete. The private JPEG lives at
+`jobs/<job_id>/orchestrator/preview.jpg` in the agent workspace. If capture
+fails or the site requires authentication, the card still links to the site.
+The admin server reads these previews using its existing workspace permissions.
 
 Saved Jobs lists software builds. Project Management browses S3 folders and
 database tables. Select an orchestrator to open telemetry and the published

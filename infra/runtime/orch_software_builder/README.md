@@ -7,7 +7,7 @@ Vercel MCP configuration remain in use. Research runtimes still use `codex exec`
 
 ## Single-turn and continuous work
 
-- `/software` submits `reprompt` alongside `originalTask`; the launch API validates
+- `/software/new` submits `reprompt` alongside `originalTask`; the launch API validates
   it (up to 4,000 characters) and stores it on the job record. Missing, null, empty,
   or whitespace-only REPROMPT is stored as null and selects single-turn mode.
 - Without REPROMPT, turns continue with active-agent context while any agents

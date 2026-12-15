@@ -36,6 +36,15 @@ publisher = _load_handler()
 
 
 class VercelPublisherHandlerTests(unittest.TestCase):
+    def test_prefer_short_production_alias_over_team_alias(self):
+        summary = publisher._deployment_summary(
+            {"id": "dpl_123", "readyState": "READY",
+             "alias": ["generated-site-team.vercel.app", "generated-site.vercel.app"]},
+            project_id="prj_one", project_name="generated-site",
+            request=Mock(commit_sha="abc", branch="main"), require_git_source=False,
+        )
+        self.assertEqual(summary["public_url"], "https://generated-site.vercel.app")
+
     def test_s3_publish_configures_oidc_and_upserts_trusted_values_before_deployment(self):
         repository = publisher.RepositoryAssignment(123456, "mas-workspace/generated-site",
                                                     global_memory_project_name="Podcast Project")

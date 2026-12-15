@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class SoftwareBuilderAdminTests(unittest.TestCase):
     def test_submit_requires_an_idea_and_defers_repository_creation(self) -> None:
-        page = (ROOT / "admin/app/software/page.tsx").read_text(encoding="utf-8")
+        page = (ROOT / "admin/app/software/new/page.tsx").read_text(encoding="utf-8")
 
         self.assertIn('data-testid="software-idea"', page)
         self.assertIn("idea.trim().length === 0", page)
@@ -57,7 +57,7 @@ class SoftwareBuilderAdminTests(unittest.TestCase):
         self.assertIn('IfNoneMatch: "*"', route)
 
     def test_software_job_navigates_to_the_shared_job_monitor(self) -> None:
-        page = (ROOT / "admin/app/software/page.tsx").read_text(encoding="utf-8")
+        page = (ROOT / "admin/app/software/new/page.tsx").read_text(encoding="utf-8")
         jobs = (ROOT / "admin/lib/jobs.ts").read_text(encoding="utf-8")
         monitor_route = (
             ROOT / "admin/app/api/jobs/[jobId]/monitor/route.ts"
