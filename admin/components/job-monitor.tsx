@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ArrowLeft, Database, Square } from "lucide-react";
+import { ArrowLeft, Bot, Square } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -11,21 +11,9 @@ import type {
   MonitoredSubagentStatus,
   OrchestratorProgress,
 } from "@/lib/job-monitor";
-import {
-  DEFAULT_JOB_TYPE,
-  jobTypeLabel,
-  requestJobEnd,
-  type JobType,
-} from "@/lib/jobs";
+import { requestJobEnd } from "@/lib/jobs";
 
 const POLL_INTERVAL_MS = 3000;
-
-const PROGRESS_LABELS: Record<OrchestratorProgress, string> = {
-  launching_orchestrator: "Launching Orchestrator",
-  making_plan: "Making a Plan",
-  coordinating_subagents: "Coordinating Subagents",
-  done: "Done",
-};
 
 const SOFTWARE_PROGRESS_LABELS: Record<OrchestratorProgress, string> = {
   launching_orchestrator: "Launching Software Builder",
@@ -33,12 +21,6 @@ const SOFTWARE_PROGRESS_LABELS: Record<OrchestratorProgress, string> = {
   coordinating_subagents: "Building Software",
   done: "Done",
 };
-
-function progressLabel(progress: OrchestratorProgress, jobType: JobType) {
-  return jobType === "software_builder"
-    ? SOFTWARE_PROGRESS_LABELS[progress]
-    : PROGRESS_LABELS[progress];
-}
 
 const SUBAGENT_STATUS_LABELS: Record<MonitoredSubagentStatus, string> = {
   queued: "Queued",
@@ -76,7 +58,7 @@ function panelFacts(
   };
 }
 
-export function DataMiningJobMonitor({ jobId }: { jobId: string }) {
+export function JobMonitor({ jobId }: { jobId: string }) {
   const router = useRouter();
   const [snapshot, setSnapshot] = useState<JobMonitorSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -145,8 +127,8 @@ export function DataMiningJobMonitor({ jobId }: { jobId: string }) {
 
   if (snapshot === null) {
     return (
-      <div className="data-mining-monitor-loading" aria-busy="true" aria-live="polite">
-        <span className="data-mining-loading-spinner" aria-hidden="true" />
+      <div className="job-monitor-loading" aria-busy="true" aria-live="polite">
+        <span className="job-loading-spinner" aria-hidden="true" />
         <span>Loading job details…</span>
         {error ? <small>{error} Retrying automatically.</small> : null}
       </div>
@@ -155,7 +137,6 @@ export function DataMiningJobMonitor({ jobId }: { jobId: string }) {
 
   const progress = snapshot.progress;
   const task = snapshot.job.originalTask;
-  const jobType = snapshot.job.typeOfJob ?? DEFAULT_JOB_TYPE;
   const subagents = snapshot.subagents;
   const jobIsActive =
     (snapshot.job.status === "initializing" || snapshot.job.status === "running");
@@ -172,21 +153,21 @@ export function DataMiningJobMonitor({ jobId }: { jobId: string }) {
   );
 
   return (
-    <div className="data-mining-monitor">
+    <div className="job-monitor">
       {jobIsSaved ? (
-        <Link className="data-mining-back-link" href="/jobs/saved">
+        <Link className="job-back-link" href="/jobs/saved">
           <ArrowLeft size={12} strokeWidth={2} aria-hidden="true" />
           BACK TO SAVED JOBS
         </Link>
       ) : null}
 
-      <div className="data-mining-panel-label data-mining-job-type">
-        <Database size={12} strokeWidth={2} aria-hidden="true" />
-        {jobTypeLabel(jobType).toUpperCase()}
+      <div className="job-panel-label job-type">
+        <Bot size={12} strokeWidth={2} aria-hidden="true" />
+        SOFTWARE BUILDER
       </div>
 
       <section
-        className="data-mining-panel orchestrator-panel is-result-viewable"
+        className="job-panel orchestrator-panel is-result-viewable"
         aria-labelledby="orchestrator-panel-label"
         onClick={viewOrchestrator}
         onKeyDown={(event) => {
@@ -198,20 +179,13 @@ export function DataMiningJobMonitor({ jobId }: { jobId: string }) {
         role="link"
         tabIndex={0}
       >
-        <div className="data-mining-panel-label" id="orchestrator-panel-label">
+        <div className="job-panel-label" id="orchestrator-panel-label">
           ORCHESTRATOR PANEL
         </div>
 
         <div className="orchestrator-task" title={task}>
           <strong>Input Task:</strong> {task}
         </div>
-
-        {jobType !== "software_builder" && snapshot.orchestratorError ? (
-          <div className="orchestrator-failure" role="alert">
-            <AlertTriangle size={15} aria-hidden="true" />
-            <span>{snapshot.orchestratorError}</span>
-          </div>
-        ) : null}
 
         {error ? (
           <div className="monitor-refresh-error" role="status">
@@ -223,7 +197,7 @@ export function DataMiningJobMonitor({ jobId }: { jobId: string }) {
           <div className="orchestrator-progress-block">
             <div className="orchestrator-progress" aria-live="polite">
               <span className={`orchestrator-progress-dot progress-${progress}`} aria-hidden="true" />
-              {snapshot.job.endRequestedAt && !snapshot.isTerminal ? "Wrapping up" : progressLabel(progress, jobType)}
+              {snapshot.job.endRequestedAt && !snapshot.isTerminal ? "Wrapping up" : SOFTWARE_PROGRESS_LABELS[progress]}
             </div>
             <div className="agent-compact-telemetry">
               <span>{orchestratorFacts.timingText}</span>
@@ -250,8 +224,8 @@ export function DataMiningJobMonitor({ jobId }: { jobId: string }) {
         </div>
       </section>
 
-      <section className="data-mining-panel subagent-panel" aria-labelledby="subagent-panel-label">
-        <div className="data-mining-panel-label" id="subagent-panel-label">
+      <section className="job-panel subagent-panel" aria-labelledby="subagent-panel-label">
+        <div className="job-panel-label" id="subagent-panel-label">
           SUBAGENT PANEL
         </div>
 

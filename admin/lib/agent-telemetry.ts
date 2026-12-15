@@ -185,7 +185,7 @@ export function isAgentTelemetryResponse(value: unknown): value is AgentTelemetr
     record &&
       (record.actorType === "orchestrator" || record.actorType === "subagent") &&
       (record.agentId === null || typeof record.agentId === "string") &&
-      (record.jobType === "data_mining" || record.jobType === "software_builder") &&
+      record.jobType === "software_builder" &&
       (record.publishedWebsite === null ||
         (website &&
           website.provider === "vercel" &&

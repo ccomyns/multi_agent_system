@@ -19,14 +19,6 @@ class SubagentTerminationInfrastructureTests(unittest.TestCase):
         self.assertIn('"ec2:ResourceTag/ManagedBy" = "subagent-manager"', iam_tf)
         self.assertIn('"s3:GetObjectVersion"', iam_tf)
 
-    def test_workspace_notification_targets_only_termination_requests(self) -> None:
-        storage_tf = (INFRA_ROOT / "storage.tf").read_text(encoding="utf-8")
-
-        self.assertIn('resource "aws_s3_bucket_notification" "agent_workspace"', storage_tf)
-        self.assertIn('events              = ["s3:ObjectCreated:Put"]', storage_tf)
-        self.assertIn('filter_prefix       = "jobs/"', storage_tf)
-        self.assertIn('filter_suffix       = "termination/request.json"', storage_tf)
-
     def test_software_uses_s3_termination_without_a_periodic_sweep(self):
         software_tf = (INFRA_ROOT / "software_subagents.tf").read_text()
         storage_tf = (INFRA_ROOT / "storage.tf").read_text()

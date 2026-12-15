@@ -126,7 +126,7 @@ def spawn(event):
             base._release_failed_launch(orch, agent_id, base._now(), str(error))
             cleanup(agent)
         else:
-            # As in mining, preserve the slot if EC2 may have accepted the launch.
+            # Preserve the slot if EC2 may have accepted the launch.
             base._mark_launch_unknown(orch, agent_id, base._now(), str(error))
         raise
     return base._response(201, accepted=True, agent_id=agent_id, instance_id=instance_id, output_uri=f's3://{bucket}/{prefix}')

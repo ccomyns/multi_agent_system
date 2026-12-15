@@ -10,7 +10,7 @@ INFRA = Path(__file__).resolve().parents[1]
 class GitHubTokenBrokerInfrastructureTests(unittest.TestCase):
     def test_orchestrator_can_invoke_broker_but_cannot_read_writer_key(self) -> None:
         iam = (INFRA / "iam.tf").read_text(encoding="utf-8")
-        orchestrator = iam.split('resource "aws_iam_role_policy" "orchestrator"', 1)[1]
+        orchestrator = iam.split('resource "aws_iam_role_policy" "software_builder_orchestrator"', 1)[1]
         orchestrator = orchestrator.split('resource "aws_iam_role" "image_builder"', 1)[0]
 
         self.assertIn("aws_lambda_function.github_token_broker.arn", orchestrator)
@@ -20,8 +20,8 @@ class GitHubTokenBrokerInfrastructureTests(unittest.TestCase):
     def test_only_broker_reads_the_trusted_assignment_table_at_runtime(self) -> None:
         iam = (INFRA / "iam.tf").read_text(encoding="utf-8")
         broker = iam.split('resource "aws_iam_role_policy" "github_token_broker"', 1)[1]
-        broker = broker.split('resource "aws_iam_role" "subagent"', 1)[0]
-        orchestrator = iam.split('resource "aws_iam_role_policy" "orchestrator"', 1)[1]
+        broker = broker.split('resource "aws_iam_role" "project_credentials_broker"', 1)[0]
+        orchestrator = iam.split('resource "aws_iam_role_policy" "software_builder_orchestrator"', 1)[1]
         orchestrator = orchestrator.split('resource "aws_iam_role" "image_builder"', 1)[0]
 
         self.assertIn("aws_dynamodb_table.github_repository_assignments.arn", broker)
@@ -55,7 +55,7 @@ class GitHubTokenBrokerInfrastructureTests(unittest.TestCase):
         project_role = iam.split(
             'resource "aws_iam_role_policy" "software_builder_project_workspace"',
             1,
-        )[1].split('resource "aws_iam_role" "subagent"', 1)[0]
+        )[1].split('resource "aws_iam_role" "software_builder_orchestrator"', 1)[0]
 
         self.assertIn(
             "aws_iam_instance_profile.software_builder_orchestrator.name",

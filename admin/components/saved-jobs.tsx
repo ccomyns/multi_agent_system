@@ -1,10 +1,10 @@
 "use client";
 
-import { BriefcaseBusiness, Database, Inbox } from "lucide-react";
+import { BriefcaseBusiness, Bot, Inbox } from "lucide-react";
 import Link from "next/link";
 
 import { StatusBadge } from "@/components/status-badge";
-import { jobDetailHref, jobTypeLabel } from "@/lib/jobs";
+import { jobDetailHref } from "@/lib/jobs";
 import { useJobs } from "@/lib/use-jobs";
 
 export function SavedJobs() {
@@ -16,11 +16,11 @@ export function SavedJobs() {
         <div>
           <span className="eyebrow">Job history</span>
           <h1>Saved Jobs</h1>
-          <p>Original requests and lifecycle state for your research jobs.</p>
+          <p>Original requests and lifecycle state for your software builds.</p>
         </div>
         <Link
           className="primary-button"
-          href={activeJob ? jobDetailHref(activeJob) : "/jobs/new"}
+          href={activeJob ? jobDetailHref(activeJob) : "/software"}
         >
           <BriefcaseBusiness size={15} aria-hidden="true" />
           {activeJob ? "View active job" : "Create a job"}
@@ -39,7 +39,7 @@ export function SavedJobs() {
             <Inbox size={22} strokeWidth={1.7} />
           </span>
           <strong>No saved jobs yet</strong>
-          <p>Your first submitted research request will appear here.</p>
+          <p>Your first software build will appear here.</p>
         </div>
       ) : null}
 
@@ -53,8 +53,8 @@ export function SavedJobs() {
             >
               <div className="saved-job-card-topline">
                 <span className="job-type-button is-selected saved-job-type-badge">
-                  <Database size={12} strokeWidth={2} aria-hidden="true" />
-                  {jobTypeLabel(job.typeOfJob)}
+                  <Bot size={12} strokeWidth={2} aria-hidden="true" />
+                  Software Builder
                 </span>
                 <StatusBadge status={job.status} />
               </div>

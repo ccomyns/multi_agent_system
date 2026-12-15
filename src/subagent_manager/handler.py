@@ -8,7 +8,6 @@ import re
 import uuid
 from importlib import import_module
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any
 
 import boto3
@@ -16,7 +15,6 @@ from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
 
-_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _JOB_ID_PATTERN = re.compile(r"^job_[a-z0-9]{4,12}_[0-9a-f]{8}$")
 _MAX_TASK_LENGTH = 12_000
 _MAX_PROJECTION_OBJECT_BYTES = 64 * 1024
@@ -43,52 +41,6 @@ def _ddb_item(item: dict[str, Any]) -> dict[str, Any]:
 
 def _response(status_code: int, **body: Any) -> dict[str, Any]:
     return {"statusCode": status_code, "body": body}
-
-
-def _validate_id(value: Any, field_name: str) -> str:
-    if not isinstance(value, str) or not _ID_PATTERN.fullmatch(value):
-        raise ValueError(
-            f"{field_name} must be 1-128 characters using letters, numbers, '.', '_', ':', or '-'"
-        )
-    return value
-
-
-def _task_handoff(event: dict[str, Any], agent_id: str) -> dict[str, str]:
-    """Validate the job-scoped task handoff for a subagent launch."""
-    supplied = {
-        "job_id": event.get("job_id"),
-        "task_s3_uri": event.get("task_s3_uri"),
-        "model": event.get("model"),
-        "task": event.get("task"),
-    }
-    if any(not isinstance(value, str) or not value for value in supplied.values()):
-        raise ValueError("job_id, task_s3_uri, model, and task must all be supplied")
-
-    job_id = supplied["job_id"]
-    if not _JOB_ID_PATTERN.fullmatch(job_id):
-        raise ValueError("job_id has an unexpected format")
-
-    model = os.environ["SUBAGENT_MODEL"]
-    if supplied["model"] != model:
-        raise ValueError("model does not match the configured subagent model")
-
-    workspace_bucket = os.environ["AGENT_WORKSPACE_BUCKET_NAME"]
-    task_s3_key = f"jobs/{job_id}/agents/{agent_id}/input.json"
-    expected_uri = f"s3://{workspace_bucket}/{task_s3_key}"
-    if supplied["task_s3_uri"] != expected_uri:
-        raise ValueError("task_s3_uri does not match the trusted job and agent identity")
-
-    task = supplied["task"].strip()
-    if not task or len(task) > _MAX_TASK_LENGTH:
-        raise ValueError(f"task must contain 1-{_MAX_TASK_LENGTH} characters")
-
-    return {
-        "job_id": job_id,
-        "task_s3_uri": expected_uri,
-        "task_s3_key": task_s3_key,
-        "model": model,
-        "task": task,
-    }
 
 
 def _agent_key(orchestrator_id: str, agent_id: str) -> dict[str, str]:
@@ -136,14 +88,12 @@ def _reserve_slot(
     handoff: dict[str, Any],
 ) -> bool:
     table_name = os.environ["STATE_TABLE_NAME"]
-    limit = int(os.environ.get("MAX_ACTIVE_SUBAGENTS", "12"))
     agent = {
         **_agent_key(orchestrator_id, agent_id),
         "orchestrator_id": orchestrator_id,
         "agent_id": agent_id,
         "ami_id": os.environ.get("SUBAGENT_AMI_ID", "unknown"),
         "instance_type": os.environ.get("SUBAGENT_INSTANCE_TYPE", "t3.large"),
-        "ttl_seconds": int(os.environ.get("SUBAGENT_TTL_SECONDS", "1800")),
         "active": True,
         "state": "PROVISIONING",
         "created_at": created_at,
@@ -154,25 +104,25 @@ def _reserve_slot(
         model=handoff["model"],
         task=handoff["task"],
     )
-    if handoff.get("software"):
-        agent.update({
-            key: handoff[key] for key in (
-                "software", "output_bucket", "output_prefix", "expires_at", "iam_name",
-            )
-        })
-        agent["ttl_seconds"] = 1800
-        limit = 12
+    agent.update({
+        key: handoff[key] for key in (
+            "software", "output_bucket", "output_prefix", "expires_at", "iam_name",
+        )
+    })
+    agent["ttl_seconds"] = 1800
+    limit = 12
     counter_key = _counter_key(orchestrator_id)
 
     try:
         _client("dynamodb").transact_write_items(
-            TransactItems=([{"ConditionCheck": {
-                "TableName": os.environ["JOBS_TABLE_NAME"],
-                "Key": _ddb_item({"pk": f"JOB#{handoff['job_id']}"}),
-                "ConditionExpression": "#status = :running AND orchestrator_instance_id = :orch AND attribute_not_exists(end_requested_at) AND attribute_not_exists(delegation_closed_at)",
-                "ExpressionAttributeNames": {"#status": "status"},
-                "ExpressionAttributeValues": _ddb_item({":running": "running", ":orch": orchestrator_id}),
-            }}] if handoff.get("software") else []) + [
+            TransactItems=[
+                {"ConditionCheck": {
+                    "TableName": os.environ["JOBS_TABLE_NAME"],
+                    "Key": _ddb_item({"pk": f"JOB#{handoff['job_id']}"}),
+                    "ConditionExpression": "#status = :running AND orchestrator_instance_id = :orch AND attribute_not_exists(end_requested_at) AND attribute_not_exists(delegation_closed_at)",
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": _ddb_item({":running": "running", ":orch": orchestrator_id}),
+                }},
                 {
                     "Update": {
                         "TableName": table_name,
@@ -284,7 +234,6 @@ def _subagent_user_data(
     ttl_seconds: int,
     handoff: dict[str, Any],
 ) -> str:
-    runtime = "SOFTWARE_SUBAGENT" if handoff.get("software") else "SUBAGENT"
     return f"""#!/bin/bash
 set -euo pipefail
 
@@ -307,7 +256,6 @@ instance_id="$(curl -fsS \
 cat > /etc/multi-agent/subagent.env <<'ENV'
 AWS_DEFAULT_REGION={os.environ.get("AWS_REGION", "us-east-1")}
 AWS_REGION={os.environ.get("AWS_REGION", "us-east-1")}
-AGENT_WORKSPACE_BUCKET_NAME={os.environ["AGENT_WORKSPACE_BUCKET_NAME"]}
 GLOBAL_MEMORY_BUCKET_NAME={os.environ["GLOBAL_MEMORY_BUCKET_NAME"]}
 CODEX_AUTH_SSM_PARAMETER_NAME={os.environ["CODEX_AUTH_SSM_PARAMETER_NAME"]}
 RUNTIME_ARTIFACT_BUCKET={os.environ["RUNTIME_ARTIFACT_BUCKET"]}
@@ -316,12 +264,12 @@ JOB_ID={handoff["job_id"]}
 AGENT_ID={agent_id}
 ORCHESTRATOR_INSTANCE_ID={orchestrator_id}
 SUBAGENT_MODEL={handoff["model"]}
-SUBAGENT_RUNTIME_NAME={os.environ[runtime + "_RUNTIME_NAME"]}
-SUBAGENT_RUNTIME_S3_KEY={os.environ[runtime + "_RUNTIME_S3_KEY"]}
-SUBAGENT_RUNTIME_SHA256={os.environ[runtime + "_RUNTIME_SHA256"]}
-TASK_S3_KEY={json.dumps(handoff["task_s3_key"]) if handoff.get("software") else handoff["task_s3_key"]}
-OUTPUT_PREFIX={json.dumps(handoff.get("output_prefix", ""))}
-SUBAGENT_EXPIRES_AT={handoff.get("expires_at", "")}
+SUBAGENT_RUNTIME_NAME={os.environ["SOFTWARE_SUBAGENT_RUNTIME_NAME"]}
+SUBAGENT_RUNTIME_S3_KEY={os.environ["SOFTWARE_SUBAGENT_RUNTIME_S3_KEY"]}
+SUBAGENT_RUNTIME_SHA256={os.environ["SOFTWARE_SUBAGENT_RUNTIME_SHA256"]}
+TASK_S3_KEY={json.dumps(handoff["task_s3_key"])}
+OUTPUT_PREFIX={json.dumps(handoff["output_prefix"])}
+SUBAGENT_EXPIRES_AT={handoff["expires_at"]}
 SUBAGENT_TTL_SECONDS={ttl_seconds}
 BOOTSTRAP_LOG_PATH=/var/log/multi-agent/subagent-bootstrap.log
 CODEX_LOG_PATH=/var/log/multi-agent/subagent-codex.log
@@ -346,7 +294,7 @@ def _launch_instance(
         MinCount=1,
         MaxCount=1,
         ClientToken=agent_id,
-        IamInstanceProfile={"Name": handoff.get("iam_name") or os.environ["SUBAGENT_INSTANCE_PROFILE_NAME"]},
+        IamInstanceProfile={"Name": handoff["iam_name"]},
         NetworkInterfaces=[
             {
                 "AssociatePublicIpAddress": True,
@@ -409,152 +357,6 @@ def _mark_launched(
     )
 
 
-def _active_count(orchestrator_id: str) -> int:
-    result = _client("table").get_item(
-        Key=_counter_key(orchestrator_id),
-        ConsistentRead=True,
-        ProjectionExpression="active_count",
-    )
-    return int(result.get("Item", {}).get("active_count", Decimal(0)))
-
-
-def _validate_mining_job(job_id: str, orchestrator_id: str) -> None:
-    # Prevent a software orchestrator from selecting the broader mining role,
-    # including by naming an unrelated historical data-mining job.
-    software = import_module(f"{__package__}.software" if __package__ else "software")
-    job = software.table("JOBS_TABLE_NAME").get_item(
-        Key={"pk": f"JOB#{job_id}"}, ConsistentRead=True,
-    ).get("Item", {})
-    if (job.get("type_of_job") != "data_mining"
-            or job.get("status") != "running"
-            or job.get("orchestrator_instance_id") != orchestrator_id):
-        raise ValueError("The mining launch path requires this orchestrator's running data-mining job")
-
-
-def _spawn(event: dict[str, Any]) -> dict[str, Any]:
-    try:
-        orchestrator_id = _validate_id(event.get("orchestrator_id"), "orchestrator_id")
-        agent_id = _validate_id(event.get("request_id") or str(uuid.uuid4()), "request_id")
-        handoff = _task_handoff(event, agent_id)
-        _validate_mining_job(handoff["job_id"], orchestrator_id)
-    except ValueError as error:
-        return _response(400, accepted=False, error=str(error))
-
-    existing = _existing_agent(orchestrator_id, agent_id)
-    if existing:
-        return _response(
-            200,
-            accepted=existing.get("state") in {"PROVISIONING", "RUNNING"},
-            idempotent_replay=True,
-            orchestrator_id=orchestrator_id,
-            agent_id=agent_id,
-            instance_id=existing.get("instance_id"),
-            state=existing.get("state"),
-        )
-
-    created_at = _now()
-    if not _reserve_slot(orchestrator_id, agent_id, created_at, handoff):
-        existing = _existing_agent(orchestrator_id, agent_id)
-        if existing:
-            return _response(
-                200,
-                accepted=existing.get("state") in {"PROVISIONING", "RUNNING"},
-                idempotent_replay=True,
-                orchestrator_id=orchestrator_id,
-                agent_id=agent_id,
-                instance_id=existing.get("instance_id"),
-                state=existing.get("state"),
-            )
-        return _response(
-            429,
-            accepted=False,
-            error="active_subagent_limit_reached",
-            orchestrator_id=orchestrator_id,
-            max_active_subagents=int(os.environ.get("MAX_ACTIVE_SUBAGENTS", "12")),
-        )
-
-    try:
-        instance_id = _launch_instance(orchestrator_id, agent_id, handoff)
-    except ClientError as error:
-        failed_at = _now()
-        _release_failed_launch(orchestrator_id, agent_id, failed_at, str(error))
-        _audit(
-            "launch-failed",
-            {
-                "event": "launch_failed",
-                "orchestrator_id": orchestrator_id,
-                "agent_id": agent_id,
-                "failed_at": failed_at,
-                "reason": str(error)[:500],
-            },
-        )
-        raise
-    except Exception as error:
-        failed_at = _now()
-        _mark_launch_unknown(orchestrator_id, agent_id, failed_at, str(error))
-        _audit(
-            "launch-unknown",
-            {
-                "event": "launch_outcome_unknown",
-                "orchestrator_id": orchestrator_id,
-                "agent_id": agent_id,
-                "failed_at": failed_at,
-                "reason": str(error)[:500],
-            },
-        )
-        raise
-
-    try:
-        launched_at = _now()
-        _mark_launched(orchestrator_id, agent_id, instance_id, launched_at)
-    except Exception as error:
-        failed_at = _now()
-        try:
-            _client("ec2").terminate_instances(InstanceIds=[instance_id])
-        except Exception:
-            _mark_launch_unknown(orchestrator_id, agent_id, failed_at, str(error))
-            raise
-        _release_failed_launch(orchestrator_id, agent_id, failed_at, str(error))
-        _audit(
-            "launch-failed",
-            {
-                "event": "launched_instance_rolled_back",
-                "orchestrator_id": orchestrator_id,
-                "agent_id": agent_id,
-                "instance_id": instance_id,
-                "failed_at": failed_at,
-                "reason": str(error)[:500],
-            },
-        )
-        raise
-
-    record = {
-        "event": "instance_created",
-        "orchestrator_id": orchestrator_id,
-        "agent_id": agent_id,
-        "instance_id": instance_id,
-        "ami_id": os.environ.get("SUBAGENT_AMI_ID", "unknown"),
-        "instance_type": os.environ.get("SUBAGENT_INSTANCE_TYPE", "t3.large"),
-        "ttl_seconds": int(os.environ.get("SUBAGENT_TTL_SECONDS", "1800")),
-        "created_at": created_at,
-        "launched_at": launched_at,
-    }
-    record.update(
-        job_id=handoff["job_id"],
-        task_s3_uri=handoff["task_s3_uri"],
-        model=handoff["model"],
-    )
-    _audit("created", record)
-    return _response(
-        201,
-        accepted=True,
-        orchestrator_id=orchestrator_id,
-        agent_id=agent_id,
-        instance_id=instance_id,
-        active_count=_active_count(orchestrator_id),
-    )
-
-
 def _find_agent_by_instance(instance_id: str) -> dict[str, Any] | None:
     result = _client("table").query(
         IndexName="instance-index",
@@ -572,10 +374,10 @@ def _object_is_missing(error: ClientError) -> bool:
     return code in {"404", "NoSuchKey", "NotFound"} or status == 404
 
 
-def _read_projection_json(key: str, bucket: str | None = None) -> dict[str, Any] | None:
+def _read_projection_json(key: str, bucket: str) -> dict[str, Any] | None:
     try:
         response = _client("s3").get_object(
-            Bucket=bucket or os.environ["AGENT_WORKSPACE_BUCKET_NAME"],
+            Bucket=bucket,
             Key=key,
         )
     except ClientError as error:
@@ -616,9 +418,9 @@ def _terminal_projection(agent: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(job_id, str) or not isinstance(agent_id, str):
         return {}
 
-    prefix = (agent["output_prefix"] + "_runtime") if agent.get("software") else f"jobs/{job_id}/agents/{agent_id}"
+    prefix = agent["output_prefix"] + "_runtime"
     def read(key: str) -> dict[str, Any] | None:
-        return _read_projection_json(key, agent.get("output_bucket"))
+        return _read_projection_json(key, agent["output_bucket"])
     completed = read(f"{prefix}/status/completed.json")
     failed = None if completed is not None else read(
         f"{prefix}/status/failed.json"
@@ -632,10 +434,9 @@ def _terminal_projection(agent: dict[str, Any]) -> dict[str, Any]:
             "failure_reason": error[:500] if isinstance(error, str) else None,
         }
 
-    if agent.get("software"):
-        software = import_module(f"{__package__}.software" if __package__ else "software")
-        if not software.description(agent):
-            return {"result_status": "failed", "failure_reason": "Missing or invalid description.md"}
+    software = import_module(f"{__package__}.software" if __package__ else "software")
+    if not software.description(agent):
+        return {"result_status": "failed", "failure_reason": "Missing or invalid description.md"}
     telemetry = read(f"{prefix}/telemetry/latest.json") or {}
     usage = telemetry.get("usage")
     total_tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
@@ -651,9 +452,8 @@ def _terminal_projection(agent: dict[str, Any]) -> dict[str, Any]:
 
 
 def _cleanup_software_agent(agent: dict[str, Any]) -> None:
-    if agent.get("software"):
-        software = import_module(f"{__package__}.software" if __package__ else "software")
-        software.cleanup(agent)
+    software = import_module(f"{__package__}.software" if __package__ else "software")
+    software.cleanup(agent)
 
 
 def _handle_termination(event: dict[str, Any], agent: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -673,6 +473,8 @@ def _handle_termination(event: dict[str, Any], agent: dict[str, Any] | None = No
         if not agent:
             return {"ignored": True, "reason": "instance_not_managed", "instance_id": instance_id}
 
+    if not agent.get("software"):
+        return {"ignored": True, "reason": "instance_not_managed", "instance_id": instance_id}
     terminated_at = event.get("time") or _now()
     orchestrator_id = agent["orchestrator_id"]
     agent_id = agent["agent_id"]
@@ -685,7 +487,7 @@ def _handle_termination(event: dict[str, Any], agent: dict[str, Any] | None = No
         print(f"could not build terminal projection for {agent_id}: {error}")
         projection = {}
 
-    if agent.get("software") and not projection:
+    if not projection:
         projection = {"result_status": "failed", "failure_reason": "VM terminated without a terminal status"}
     assignments = ["active = :false", "#state = :terminated", "terminated_at = :now"]
     values: dict[str, Any] = {
@@ -738,12 +540,11 @@ def _handle_termination(event: dict[str, Any], agent: dict[str, Any] | None = No
         )
     except ClientError as error:
         if error.response["Error"]["Code"] == "TransactionCanceledException":
-            if agent.get("software"):
-                current = _existing_agent(orchestrator_id, agent_id)
-                if current and current.get("active") is False:
-                    _cleanup_software_agent(current)
-                else:
-                    raise
+            current = _existing_agent(orchestrator_id, agent_id)
+            if current and current.get("active") is False:
+                _cleanup_software_agent(current)
+            else:
+                raise
             return {"ignored": True, "reason": "already_reconciled", "instance_id": instance_id}
         raise
 
@@ -776,9 +577,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     ):
         return _handle_termination(event)
 
-    if event.get("action", "").startswith("software_"):
+    if isinstance(event.get("action"), str) and event["action"].startswith("software_"):
         software = import_module(f"{__package__}.software" if __package__ else "software")
         return software.dispatch(event)
-    if event.get("action", "spawn") != "spawn":
-        return _response(400, accepted=False, error="unsupported_action")
-    return _spawn(event)
+    return _response(400, accepted=False, error="unsupported_action")

@@ -14,7 +14,7 @@ ENV = {
     'STATE_TABLE_NAME': 'state', 'JOBS_TABLE_NAME': 'jobs',
     'GITHUB_REPOSITORY_ASSIGNMENTS_TABLE_NAME': 'assignments',
     'GLOBAL_MEMORY_BUCKET_NAME': 'actual-memory-bucket',
-    'SUBAGENT_MODEL': 'mining-model', 'SOFTWARE_SUBAGENT_MODEL': 'gpt-6-luna', 'SOFTWARE_SUBAGENT_IAM_PREFIX': 'test-sw-',
+    'SOFTWARE_SUBAGENT_MODEL': 'gpt-6-luna', 'SOFTWARE_SUBAGENT_IAM_PREFIX': 'test-sw-',
     'SOFTWARE_SUBAGENT_BOUNDARY_ARN': 'arn:aws:iam::123:policy/boundary',
 }
 JOB = {'job_id': 'job_abc1_1234abcd', 'type_of_job': 'software_builder', 'status': 'running', 'orchestrator_instance_id': 'i-parent', 'subagent_system_prompt': 'Saved worker rules'}
@@ -39,13 +39,11 @@ class SoftwareManagerTests(unittest.TestCase):
         self.env.stop()
         handler._clients.clear()
 
-    def test_software_cannot_select_mining_role_using_own_or_historical_job(self):
-        for job in (JOB, {**JOB, 'type_of_job': 'data_mining', 'orchestrator_instance_id': 'i-other'}, {**JOB, 'type_of_job': 'data_mining', 'status': 'completed'}):
-            self.jobs.get_item.return_value = {'Item': job}
-            with self.assertRaises(ValueError):
-                handler._validate_mining_job(JOB['job_id'], 'i-parent')
-        self.jobs.get_item.return_value = {'Item': {**JOB, 'type_of_job': 'data_mining'}}
-        handler._validate_mining_job(JOB['job_id'], 'i-parent')
+    def test_only_explicit_software_actions_can_launch(self):
+        for event in ({}, {"action": "spawn"}, {"action": None}):
+            self.assertEqual(handler.lambda_handler(event, None)["statusCode"], 400)
+        self.clients["ec2"].run_instances.assert_not_called()
+
 
     def test_iam_creation_failure_releases_reservation_without_waiting_for_deadline(self):
         self.clients['table'].get_item.return_value = {}
@@ -84,6 +82,24 @@ class SoftwareManagerTests(unittest.TestCase):
         self.assertEqual(software.spawn(EVENT)['statusCode'], 409)
         self.clients['iam'].create_role.assert_not_called()
         self.clients['ec2'].run_instances.assert_not_called()
+
+    def test_launch_uses_the_assigned_profile_and_software_runtime(self):
+        self.clients['table'].get_item.return_value = {}
+        self.clients['ec2'].run_instances.return_value = {'Instances': [{'InstanceId': 'i-child'}]}
+        with patch.dict(os.environ, {
+            'SUBAGENT_AMI_ID': 'ami-builder', 'SUBAGENT_SUBNET_ID': 'subnet-test',
+            'SUBAGENT_SECURITY_GROUP_ID': 'sg-test', 'CODEX_AUTH_SSM_PARAMETER_NAME': '/auth',
+            'SOFTWARE_SUBAGENT_RUNTIME_NAME': 'software-builder',
+            'SOFTWARE_SUBAGENT_RUNTIME_SHA256': 'a' * 64, 'RUNTIME_ARTIFACT_BUCKET_OWNER': '123',
+        }):
+            result = handler.lambda_handler(EVENT, None)
+        self.assertEqual(result['statusCode'], 201)
+        agent_id = result['body']['agent_id']
+        launch = self.clients['ec2'].run_instances.call_args.kwargs
+        self.assertEqual(launch['IamInstanceProfile']['Name'], 'test-sw-' + agent_id)
+        self.assertIn('SUBAGENT_RUNTIME_NAME=software-builder', launch['UserData'])
+        self.assertIn(f'TASK_S3_KEY="Healthcare Research/{agent_id}/_runtime/input.json"', launch['UserData'])
+        self.assertNotIn(EVENT['task'], launch['UserData'])
 
     def test_scope_comes_from_assignment_and_repeated_task_is_idempotent(self):
         self.clients['table'].get_item.return_value = {}

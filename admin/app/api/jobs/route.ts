@@ -4,7 +4,7 @@ import {
   RunInstancesCommand,
   TerminateInstancesCommand,
 } from "@aws-sdk/client-ec2";
-import { ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import {
   DynamoDBDocumentClient,
   GetCommand,
@@ -14,16 +14,14 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { NextResponse } from "next/server";
 
-import { extractExpectedSubagentCount, TaskCountError } from "@/lib/task-count";
-
 import { awsClientOptions } from "@/lib/aws";
 import {
   getOrganizationRepository,
   GitHubApiError,
   GitHubConfigurationError,
 } from "@/lib/github-repositories";
-import type { Job, JobStatus, JobType, JobsSnapshot } from "@/lib/jobs";
-import { DEFAULT_JOB_TYPE, isJobType, JOB_ID_PATTERN } from "@/lib/jobs";
+import type { Job, JobStatus, JobsSnapshot } from "@/lib/jobs";
+import { isJobType, JOB_ID_PATTERN } from "@/lib/jobs";
 import { projectNameError } from "@/lib/project-uploads";
 import { listDatabases } from "@/lib/databases";
 import { isSoftwarePrompts } from "@/lib/software-prompts";
@@ -34,17 +32,7 @@ export const dynamic = "force-dynamic";
 // Exactly one lock item ever. Its presence means a multi-agent job is active.
 const LOCK_KEY = "ACTIVE_JOB";
 const MAX_TASK_LENGTH = 4000;
-const MAX_ANCHOR_FILE_BYTES = 25 * 1024 * 1024;
 const JOB_HISTORY_LIMIT = 50;
-
-const ANCHOR_FILE_TYPES = {
-  ".json": "application/json",
-  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ".xls": "application/vnd.ms-excel",
-  ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
-} as const;
-
-type AnchorFileExtension = keyof typeof ANCHOR_FILE_TYPES;
 
 type LaunchJobRequest = {
   githubRepositoryId?: unknown;
@@ -55,10 +43,6 @@ type LaunchJobRequest = {
   projectName?: unknown;
   databaseName?: unknown;
   typeOfJob?: unknown;
-};
-
-type ParsedLaunchJobRequest = LaunchJobRequest & {
-  anchorFile: File | null;
 };
 
 type JobItem = {
@@ -89,67 +73,32 @@ function errorResponse(error: string, status: number) {
 
 function configuration() {
   const jobsTable = process.env.JOBS_TABLE_NAME;
-  const launchTemplateId = process.env.ORCHESTRATOR_LAUNCH_TEMPLATE_ID;
   const softwareBuilderLaunchTemplateId =
     process.env.SOFTWARE_BUILDER_ORCHESTRATOR_LAUNCH_TEMPLATE_ID;
   const repositoryAssignmentsTable =
     process.env.GITHUB_REPOSITORY_ASSIGNMENTS_TABLE_NAME;
   const globalMemoryBucket = process.env.GLOBAL_MEMORY_BUCKET_NAME;
-  const workspaceBucket = process.env.AGENT_WORKSPACE_BUCKET_NAME;
   if (
     !jobsTable ||
-    !launchTemplateId ||
     !softwareBuilderLaunchTemplateId ||
     !repositoryAssignmentsTable ||
-    !globalMemoryBucket ||
-    !workspaceBucket
+    !globalMemoryBucket
   ) {
     return null;
   }
   return {
     jobsTable,
-    launchTemplateId,
-    launchTemplateVersion: process.env.ORCHESTRATOR_LAUNCH_TEMPLATE_VERSION || "$Default",
     softwareBuilderLaunchTemplateId,
     softwareBuilderLaunchTemplateVersion:
       process.env.SOFTWARE_BUILDER_ORCHESTRATOR_LAUNCH_TEMPLATE_VERSION || "$Default",
     repositoryAssignmentsTable,
     globalMemoryBucket,
-    workspaceBucket,
     region: process.env.AWS_REGION,
   };
 }
 
 function configurationError() {
-  return "The admin server is missing a jobs table, repository assignments table, global-memory bucket, workspace bucket, or orchestrator launch template setting.";
-}
-
-function anchorFileExtension(name: string): AnchorFileExtension | null {
-  const dot = name.lastIndexOf(".");
-  const extension = (dot >= 0 ? name.slice(dot) : "").toLowerCase();
-  return Object.hasOwn(ANCHOR_FILE_TYPES, extension)
-    ? (extension as AnchorFileExtension)
-    : null;
-}
-
-async function parseLaunchRequest(request: Request): Promise<ParsedLaunchJobRequest> {
-  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
-  if (contentType.startsWith("multipart/form-data")) {
-    const form = await request.formData();
-    const candidate = form.get("anchorFile");
-    return {
-      githubRepositoryId: form.get("githubRepositoryId") ?? undefined,
-      jobId: form.get("jobId"),
-      originalTask: form.get("originalTask"),
-      reprompt: form.get("reprompt") ?? undefined,
-      projectName: form.get("projectName") ?? undefined,
-      typeOfJob: form.get("typeOfJob"),
-      anchorFile: candidate && typeof candidate !== "string" ? candidate : null,
-    };
-  }
-
-  const input = (await request.json()) as LaunchJobRequest;
-  return { ...input, anchorFile: null };
+  return "The admin server is missing a jobs table, repository assignments table, global-memory bucket, or software builder orchestrator launch template setting.";
 }
 
 async function projectExists(bucket: string, projectName: string) {
@@ -166,51 +115,6 @@ async function projectExists(bucket: string, projectName: string) {
   } finally {
     s3.destroy();
   }
-}
-
-async function validatedAnchorUpload(file: File) {
-  const extension = anchorFileExtension(file.name);
-  if (!extension) {
-    throw new Error("anchorFile must be a JSON or Excel file (.json, .xlsx, .xls, or .xlsm).", {
-      cause: "invalid-input",
-    });
-  }
-  if (file.size === 0 || file.size > MAX_ANCHOR_FILE_BYTES) {
-    throw new Error("anchorFile must be non-empty and no larger than 25 MB.", {
-      cause: "invalid-input",
-    });
-  }
-
-  const body = Buffer.from(await file.arrayBuffer());
-  if (extension === ".json") {
-    try {
-      const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-      if (typeof parsed !== "object" || parsed === null) {
-        throw new Error("JSON anchor data must contain an object or array.");
-      }
-    } catch {
-      throw new Error("anchorFile must contain valid UTF-8 JSON data in an object or array.", {
-        cause: "invalid-input",
-      });
-    }
-  } else if (extension === ".xls") {
-    const compoundFileSignature = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
-    if (!body.subarray(0, compoundFileSignature.length).equals(compoundFileSignature)) {
-      throw new Error("anchorFile does not appear to be a valid .xls workbook.", {
-        cause: "invalid-input",
-      });
-    }
-  } else if (body[0] !== 0x50 || body[1] !== 0x4b) {
-    throw new Error(`anchorFile does not appear to be a valid ${extension} workbook.`, {
-      cause: "invalid-input",
-    });
-  }
-
-  return {
-    body,
-    extension,
-    contentType: ANCHOR_FILE_TYPES[extension],
-  };
 }
 
 function documentClient() {
@@ -238,6 +142,7 @@ function toJob(item: Record<string, unknown> | undefined): Job | null {
   }
   const record = item as JobItem;
   if (
+    !isJobType(record.type_of_job) ||
     typeof record.job_id !== "string" ||
     typeof record.original_task !== "string" ||
     typeof record.created_at !== "string" ||
@@ -248,8 +153,7 @@ function toJob(item: Record<string, unknown> | undefined): Job | null {
   return {
     jobId: record.job_id,
     originalTask: record.original_task,
-    // Records created before job types were introduced are data-mining jobs.
-    typeOfJob: isJobType(record.type_of_job) ? record.type_of_job : DEFAULT_JOB_TYPE,
+    typeOfJob: record.type_of_job,
     status: record.status,
     createdAt: record.created_at,
     updatedAt: typeof record.updated_at === "string" ? record.updated_at : record.created_at,
@@ -284,8 +188,8 @@ async function scanJobs(documents: DynamoDBDocumentClient, jobsTable: string) {
       new ScanCommand({
         TableName: jobsTable,
         // Only job records carry a job_id attribute; the lock item is excluded.
-        FilterExpression: "begins_with(pk, :prefix)",
-        ExpressionAttributeValues: { ":prefix": "JOB#" },
+        FilterExpression: "begins_with(pk, :prefix) AND type_of_job = :software",
+        ExpressionAttributeValues: { ":prefix": "JOB#", ":software": "software_builder" },
         ExclusiveStartKey: exclusiveStartKey,
       }),
     );
@@ -350,15 +254,15 @@ export async function POST(request: Request) {
     );
   }
 
-  let input: ParsedLaunchJobRequest;
+  let input: LaunchJobRequest;
   try {
-    input = await parseLaunchRequest(request);
+    input = await request.json();
   } catch (error) {
     console.error("Job launch request parsing failed", error);
-    return errorResponse("Request body must be valid JSON or multipart form data.", 400);
+    return errorResponse("Request body must be valid JSON.", 400);
   }
 
-  if (typeof input.jobId !== "string" || !JOB_ID_PATTERN.test(input.jobId)) {
+  if (!input || typeof input.jobId !== "string" || !JOB_ID_PATTERN.test(input.jobId)) {
     return errorResponse("jobId must look like job_<timestamp>_<random>.", 400);
   }
   if (
@@ -374,46 +278,25 @@ export async function POST(request: Request) {
 
   const jobId = input.jobId;
   const originalTask = input.originalTask.trim();
-  const requestedJobType = input.typeOfJob ?? DEFAULT_JOB_TYPE;
-  if (!isJobType(requestedJobType)) {
+  const typeOfJob = input.typeOfJob;
+  if (!isJobType(typeOfJob)) {
     return errorResponse("typeOfJob is not supported.", 400);
   }
-  const typeOfJob: JobType = requestedJobType;
   if (input.reprompt != null && (
-    typeOfJob !== "software_builder" || typeof input.reprompt !== "string" ||
+    typeof input.reprompt !== "string" ||
     input.reprompt.length > MAX_TASK_LENGTH
   )) {
     return errorResponse(`reprompt must be a string of at most ${MAX_TASK_LENGTH} characters for a software-builder job.`, 400);
   }
   const reprompt = typeof input.reprompt === "string" ? input.reprompt.trim() : "";
   const systemPrompts = input.systemPrompts;
-  if (typeOfJob === "software_builder" && !isSoftwarePrompts(systemPrompts)) {
+  if (!isSoftwarePrompts(systemPrompts)) {
     return errorResponse("Valid orchestrator and subagent system prompts are required.", 400);
   }
-  if (typeOfJob !== "software_builder" && systemPrompts != null) {
-    return errorResponse("System prompts are only supported for software-builder jobs.", 400);
-  }
-  if (typeOfJob === "data_mining" && input.githubRepositoryId !== undefined) {
-    return errorResponse(
-      "githubRepositoryId is only valid for software-builder jobs.",
-      400,
-    );
-  }
-  if (typeOfJob === "data_mining" && input.projectName !== undefined) {
-    return errorResponse(
-      "projectName is only valid for software-builder jobs.",
-      400,
-    );
-  }
-  if (typeOfJob === "software_builder" && input.anchorFile) {
-    return errorResponse("Software-builder jobs do not accept anchor files.", 400);
-  }
-
-  let githubRepository: Awaited<ReturnType<typeof getOrganizationRepository>> | null = null;
-  let projectName: string | null = null;
+  let githubRepository: Awaited<ReturnType<typeof getOrganizationRepository>>;
   let databaseName: string | null = null;
   if (input.databaseName !== undefined) {
-    if (typeOfJob !== "software_builder" || typeof input.databaseName !== "string" || !input.databaseName) {
+    if (typeof input.databaseName !== "string" || !input.databaseName) {
       return errorResponse("databaseName must be a nonempty string for a software-builder job.", 400);
     }
     try {
@@ -425,95 +308,64 @@ export async function POST(request: Request) {
       return errorResponse("The selected database could not be validated. Check the admin server's RDS configuration.", 502);
     }
   }
-  if (typeOfJob === "software_builder") {
-    if (
-      typeof input.githubRepositoryId !== "number" ||
-      !Number.isSafeInteger(input.githubRepositoryId) ||
-      input.githubRepositoryId <= 0
-    ) {
+  if (
+    typeof input.githubRepositoryId !== "number" ||
+    !Number.isSafeInteger(input.githubRepositoryId) ||
+    input.githubRepositoryId <= 0
+  ) {
+    return errorResponse(
+      "A valid githubRepositoryId is required for software-builder jobs.",
+      400,
+    );
+  }
+  try {
+    githubRepository = await getOrganizationRepository(input.githubRepositoryId);
+  } catch (error) {
+    console.error("Software-builder repository validation failed", error);
+    if (error instanceof GitHubConfigurationError) {
+      return errorResponse(error.message, 503);
+    }
+    if (error instanceof GitHubApiError && error.upstreamStatus === 404) {
       return errorResponse(
-        "A valid githubRepositoryId is required for software-builder jobs.",
-        400,
+        "The selected GitHub repository is unavailable to the provisioning App.",
+        404,
       );
     }
-    try {
-      githubRepository = await getOrganizationRepository(input.githubRepositoryId);
-    } catch (error) {
-      console.error("Software-builder repository validation failed", error);
-      if (error instanceof GitHubConfigurationError) {
-        return errorResponse(error.message, 503);
-      }
-      if (error instanceof GitHubApiError && error.upstreamStatus === 404) {
-        return errorResponse(
-          "The selected GitHub repository is unavailable to the provisioning App.",
-          404,
-        );
-      }
-      return errorResponse(
-        error instanceof Error
-          ? `The selected GitHub repository could not be validated: ${error.message}`
-          : "The selected GitHub repository could not be validated.",
-        502,
-      );
-    }
-
-    if (typeof input.projectName !== "string" || !input.projectName.trim()) {
-      return errorResponse("An S3 project is required for software-builder jobs.", 400);
-    }
-    if (input.projectName !== undefined) {
-      if (typeof input.projectName !== "string") {
-        return errorResponse("projectName must be a string.", 400);
-      }
-      const invalidProjectName = projectNameError(input.projectName);
-      if (invalidProjectName) return errorResponse(invalidProjectName, 400);
-      projectName = input.projectName.trim();
-      try {
-        if (!(await projectExists(config.globalMemoryBucket, projectName))) {
-          return errorResponse(
-            "The selected global-memory project no longer exists.",
-            404,
-          );
-        }
-      } catch (error) {
-        console.error("Software-builder project validation failed", error);
-        return errorResponse(
-          error instanceof Error
-            ? `The selected project could not be validated: ${error.message}`
-            : "The selected project could not be validated.",
-          502,
-        );
-      }
-    }
+    return errorResponse(
+      error instanceof Error
+        ? `The selected GitHub repository could not be validated: ${error.message}`
+        : "The selected GitHub repository could not be validated.",
+      502,
+    );
   }
 
-  let anchorUpload: Awaited<ReturnType<typeof validatedAnchorUpload>> | null = null;
-  if (input.anchorFile) {
-    try {
-      anchorUpload = await validatedAnchorUpload(input.anchorFile);
-    } catch (error) {
-      return errorResponse(
-        error instanceof Error ? error.message : "The anchor file is invalid.",
-        400,
-      );
-    }
+  if (typeof input.projectName !== "string" || !input.projectName.trim()) {
+    return errorResponse("An S3 project is required for software-builder jobs.", 400);
   }
-  let expectedSubagentCount: number | undefined;
-  if (typeOfJob === "data_mining") {
-    try {
-      expectedSubagentCount = await extractExpectedSubagentCount(originalTask);
-    } catch (error) {
+  const invalidProjectName = projectNameError(input.projectName);
+  if (invalidProjectName) return errorResponse(invalidProjectName, 400);
+  const projectName = input.projectName.trim();
+  try {
+    if (!(await projectExists(config.globalMemoryBucket, projectName))) {
       return errorResponse(
-        error instanceof TaskCountError ? error.message : "Task-count extraction failed. Please retry the launch.",
-        error instanceof TaskCountError ? error.status : 502,
+        "The selected global-memory project no longer exists.",
+        404,
       );
     }
+  } catch (error) {
+    console.error("Software-builder project validation failed", error);
+    return errorResponse(
+      error instanceof Error
+        ? `The selected project could not be validated: ${error.message}`
+        : "The selected project could not be validated.",
+      502,
+    );
   }
   const createdAt = new Date().toISOString();
   const documents = documentClient();
-  const anchorKey = `jobs/${jobId}/input/anchor-data`;
 
   try {
-    // Claim the lock, create the job, and (for software jobs) bind the trusted
+    // Claim the lock, create the job, and bind the trusted
     // repository together. EC2 cannot launch from a partially committed setup.
     await documents.send(
       new TransactWriteCommand({
@@ -537,12 +389,9 @@ export async function POST(request: Request) {
                 pk: jobPk(jobId),
                 job_id: jobId,
                 original_task: originalTask,
-                ...(typeOfJob === "software_builder" ? { reprompt: reprompt || null } : {}),
-                ...(typeOfJob === "software_builder" && isSoftwarePrompts(systemPrompts) ? {
-                  orchestrator_system_prompt: systemPrompts.orchestrator,
-                  subagent_system_prompt: systemPrompts.subagent,
-                } : {}),
-                expected_subagent_count: expectedSubagentCount,
+                reprompt: reprompt || null,
+                orchestrator_system_prompt: systemPrompts.orchestrator,
+                subagent_system_prompt: systemPrompts.subagent,
                 database_name: databaseName,
                 type_of_job: typeOfJob,
                 status: "initializing",
@@ -554,31 +403,24 @@ export async function POST(request: Request) {
                 codex_started_at: null,
                 runtime_seconds: null,
                 total_tokens: null,
-                has_input_file: anchorUpload !== null,
               },
               ConditionExpression: "attribute_not_exists(pk)",
             },
           },
-          ...(githubRepository
-            ? [
-                {
-                  Put: {
-                    TableName: config.repositoryAssignmentsTable,
-                    Item: {
-                      job_id: jobId,
-                      github_repository_id: githubRepository.id,
-                      github_repository_full_name: githubRepository.fullName,
-                      database_name: databaseName,
-                      ...(projectName
-                        ? { global_memory_project_name: projectName }
-                        : {}),
-                      created_at: createdAt,
-                    },
-                    ConditionExpression: "attribute_not_exists(job_id)",
-                  },
-                },
-              ]
-            : []),
+          {
+            Put: {
+              TableName: config.repositoryAssignmentsTable,
+              Item: {
+                job_id: jobId,
+                github_repository_id: githubRepository.id,
+                github_repository_full_name: githubRepository.fullName,
+                database_name: databaseName,
+                global_memory_project_name: projectName,
+                created_at: createdAt,
+              },
+              ConditionExpression: "attribute_not_exists(job_id)",
+            },
+          },
         ],
       }),
     );
@@ -603,51 +445,14 @@ export async function POST(request: Request) {
     );
   }
 
-  if (anchorUpload && config.workspaceBucket && input.anchorFile) {
-    const s3 = new S3Client(awsClientOptions());
-    try {
-      await s3.send(
-        new PutObjectCommand({
-          Bucket: config.workspaceBucket,
-          Key: anchorKey,
-          Body: anchorUpload.body,
-          ContentLength: anchorUpload.body.length,
-          ContentType: anchorUpload.contentType,
-          ServerSideEncryption: "AES256",
-          Metadata: {
-            "original-filename": encodeURIComponent(input.anchorFile.name),
-            "file-extension": anchorUpload.extension,
-            "job-id": jobId,
-          },
-        }),
-      );
-    } catch (error) {
-      console.error("Anchor-file upload failed", error);
-      await releaseJob(documents, config.jobsTable, jobId, "failed");
-      documents.destroy();
-      return errorResponse(
-        error instanceof Error ? error.message : "The anchor file could not be uploaded.",
-        502,
-      );
-    } finally {
-      s3.destroy();
-    }
-  }
-
   const ec2 = new EC2Client(awsClientOptions());
   let instanceId: string;
   try {
     const response = await ec2.send(
       new RunInstancesCommand({
         LaunchTemplate: {
-          LaunchTemplateId:
-            typeOfJob === "software_builder"
-              ? config.softwareBuilderLaunchTemplateId
-              : config.launchTemplateId,
-          Version:
-            typeOfJob === "software_builder"
-              ? config.softwareBuilderLaunchTemplateVersion
-              : config.launchTemplateVersion,
+          LaunchTemplateId: config.softwareBuilderLaunchTemplateId,
+          Version: config.softwareBuilderLaunchTemplateVersion,
         },
         MinCount: 1,
         MaxCount: 1,
@@ -657,9 +462,6 @@ export async function POST(request: Request) {
             ResourceType: "instance",
             Tags: [
               { Key: "Name", Value: `orchestrator-${jobId}` },
-              ...(expectedSubagentCount === undefined ? [] : [
-                { Key: "ExpectedSubagentCount", Value: String(expectedSubagentCount) },
-              ]),
               { Key: "Role", Value: "orchestrator" },
               { Key: "Workload", Value: typeOfJob },
               { Key: "JobId", Value: jobId },
@@ -745,7 +547,6 @@ export async function DELETE(request: Request) {
   }
 
   const documents = documentClient();
-  const ec2 = new EC2Client(awsClientOptions());
   try {
     const stored = await documents.send(
       new GetCommand({
@@ -759,47 +560,38 @@ export async function DELETE(request: Request) {
       return errorResponse("That job does not exist.", 404);
     }
 
-    if (job.typeOfJob === "software_builder") {
-      if (job.status === "completed" || job.status === "failed" || job.endRequestedAt) {
-        return json(job);
-      }
-      // Keep the lock and running status until the worker finishes publishing.
-      // Brokers require an active job to refresh credentials and deploy to Vercel.
-      const now = new Date().toISOString();
-      try {
-        const updated = await documents.send(new UpdateCommand({
-          TableName: config.jobsTable,
-          Key: jobKey(jobId),
-          UpdateExpression: "SET end_requested_at = if_not_exists(end_requested_at, :now), updated_at = :now",
-          ConditionExpression: "#status IN (:initializing, :running) AND type_of_job = :software",
-          ExpressionAttributeNames: { "#status": "status" },
-          ExpressionAttributeValues: {
-            ":now": now, ":initializing": "initializing", ":running": "running",
-            ":software": "software_builder",
-          },
-          ReturnValues: "ALL_NEW",
+    if (job.status === "completed" || job.status === "failed" || job.endRequestedAt) {
+      return json(job);
+    }
+    // Keep the lock and running status until the worker finishes publishing.
+    // Brokers require an active job to refresh credentials and deploy to Vercel.
+    const now = new Date().toISOString();
+    try {
+      const updated = await documents.send(new UpdateCommand({
+        TableName: config.jobsTable,
+        Key: jobKey(jobId),
+        UpdateExpression: "SET end_requested_at = if_not_exists(end_requested_at, :now), updated_at = :now",
+        ConditionExpression: "#status IN (:initializing, :running) AND type_of_job = :software",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: {
+          ":now": now, ":initializing": "initializing", ":running": "running",
+          ":software": "software_builder",
+        },
+        ReturnValues: "ALL_NEW",
+      }));
+      return json(toJob(updated.Attributes), { status: 202 });
+    } catch (error) {
+      if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+        const latest = await documents.send(new GetCommand({
+          TableName: config.jobsTable, Key: jobKey(jobId), ConsistentRead: true,
         }));
-        return json(toJob(updated.Attributes), { status: 202 });
-      } catch (error) {
-        if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
-          const latest = await documents.send(new GetCommand({
-            TableName: config.jobsTable, Key: jobKey(jobId), ConsistentRead: true,
-          }));
-          const current = toJob(latest.Item);
-          if (current && (current.status === "completed" || current.status === "failed" || current.endRequestedAt)) {
-            return json(current);
-          }
+        const current = toJob(latest.Item);
+        if (current && (current.status === "completed" || current.status === "failed" || current.endRequestedAt)) {
+          return json(current);
         }
-        throw error;
       }
+      throw error;
     }
-
-    if (job.orchestratorInstanceId) {
-      await terminateOrchestrator(ec2, job.orchestratorInstanceId);
-    }
-
-    const ended = await releaseJob(documents, config.jobsTable, jobId, "completed");
-    return json(ended ?? { ...job, status: "completed" satisfies JobStatus });
   } catch (error) {
     console.error("Job could not be ended", error);
     return errorResponse(
@@ -808,7 +600,6 @@ export async function DELETE(request: Request) {
     );
   } finally {
     documents.destroy();
-    ec2.destroy();
   }
 }
 

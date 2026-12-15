@@ -2,23 +2,16 @@
 
 import {
   ArrowLeft,
-  Clock3,
-  Database,
   ExternalLink,
   RefreshCw,
-  Upload,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { DataMiningResultViewer } from "@/components/data-mining-result-viewer";
 import { isAgentTelemetryResponse } from "@/lib/agent-telemetry";
 import type { AgentTelemetryResponse, TokenUsage } from "@/lib/agent-telemetry";
-import { isFinalResultResponse } from "@/lib/data-mining-result";
-import type { FinalResultResponse } from "@/lib/data-mining-result";
 
 const POLL_INTERVAL_MS = 3000;
-type DetailView = "telemetry" | "result";
 
 function localTime(value: string | null) {
   if (!value) return "Not recorded";
@@ -69,21 +62,6 @@ async function fetchTelemetry(jobId: string, agentId: string | null, signal?: Ab
   return payload;
 }
 
-async function fetchFinalResult(jobId: string, signal?: AbortSignal) {
-  const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/final-result`, {
-    cache: "no-store",
-    signal,
-  });
-  const payload: unknown = await response.json();
-  if (!response.ok) {
-    throw new Error(responseError(payload, `Final result request failed (${response.status}).`));
-  }
-  if (!isFinalResultResponse(payload)) {
-    throw new Error("The admin server returned an unexpected final-result response.");
-  }
-  return payload;
-}
-
 function TokenBreakdown({ usage }: { usage: TokenUsage }) {
   const fields = [
     ["Total", usage.totalTokens],
@@ -108,17 +86,12 @@ function TokenBreakdown({ usage }: { usage: TokenUsage }) {
 export function AgentTelemetryDetail({
   jobId,
   agentId = null,
-  initialView = "telemetry",
 }: {
   jobId: string;
   agentId?: string | null;
-  initialView?: DetailView;
 }) {
-  const [view, setView] = useState<DetailView>(agentId ? "telemetry" : initialView);
   const [payload, setPayload] = useState<AgentTelemetryResponse | null>(null);
-  const [result, setResult] = useState<FinalResultResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [resultError, setResultError] = useState<string | null>(null);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const next = await fetchTelemetry(jobId, agentId, signal);
@@ -150,29 +123,11 @@ export function AgentTelemetryDetail({
     };
   }, [refresh]);
 
-  useEffect(() => {
-    if (
-      view !== "result" ||
-      payload?.jobType !== "data_mining" ||
-      result !== null ||
-      resultError !== null
-    ) return;
-    const controller = new AbortController();
-    fetchFinalResult(jobId, controller.signal)
-      .then(setResult)
-      .catch((caught: unknown) => {
-        if (!(caught instanceof Error && caught.name === "AbortError")) {
-          setResultError(caught instanceof Error ? caught.message : "The final result could not be loaded.");
-        }
-      });
-    return () => controller.abort();
-  }, [jobId, payload?.jobType, result, resultError, view]);
 
   const telemetry = payload?.telemetry ?? null;
-  const showingResult = view === "result" && payload?.jobType !== "software_builder";
   return (
     <div className="agent-detail-page">
-      <Link className="data-mining-back-link" href={`/jobs/${encodeURIComponent(jobId)}`}>
+      <Link className="job-back-link" href={`/jobs/${encodeURIComponent(jobId)}`}>
         <ArrowLeft size={12} strokeWidth={2} aria-hidden="true" />
         BACK TO JOB OVERVIEW
       </Link>
@@ -184,26 +139,8 @@ export function AgentTelemetryDetail({
             <h1>{agentId ?? "Orchestrator"}</h1>
           </div>
           {!agentId ? (
-            <div className="agent-detail-tabs" role="tablist" aria-label="Orchestrator detail view">
-              <button className={view === "telemetry" ? "is-active" : ""} onClick={() => setView("telemetry")} type="button">
-                <Clock3 size={12} aria-hidden="true" /> Telemetry
-              </button>
-              {payload?.jobType === "data_mining" ? (
-                <>
-                  <button
-                    className={view === "result" ? "is-active" : ""}
-                    disabled={!payload.isTerminal}
-                    onClick={() => setView("result")}
-                    type="button"
-                  >
-                    <Database size={12} aria-hidden="true" /> Final Result
-                  </button>
-                  <Link href={`/jobs/${encodeURIComponent(jobId)}/orchestrator/upload`}>
-                    <Upload size={12} aria-hidden="true" /> Upload to Project
-                  </Link>
-                </>
-              ) : null}
-              {payload?.jobType === "software_builder" ? (
+            <div className="agent-detail-tabs">
+              {payload ? (
                 payload.publishedWebsite ? (
                   <a
                     href={payload.publishedWebsite.url}
@@ -227,12 +164,7 @@ export function AgentTelemetryDetail({
           ) : null}
         </header>
 
-        {showingResult ? (
-          <div className="agent-detail-result">
-            {resultError ? <div className="agent-detail-message agent-detail-error">{resultError}</div> :
-              result === null ? <div className="agent-detail-message">Loading final_result.json…</div> : <DataMiningResultViewer response={result} />}
-          </div>
-        ) : payload === null ? (
+        {payload === null ? (
           <div className="agent-detail-message">
             <RefreshCw className="telemetry-spin" size={18} aria-hidden="true" />
             {error ?? "Loading agent telemetry…"}

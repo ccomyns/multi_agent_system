@@ -2,21 +2,19 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
-import type { Job, JobsSnapshot } from "@/lib/jobs";
-import type { JobType } from "@/lib/jobs";
-import { fetchJobs, isActiveJob, requestJobEnd, requestJobLaunch } from "@/lib/jobs";
+import type { JobsSnapshot } from "@/lib/jobs";
+import { fetchJobs, isActiveJob } from "@/lib/jobs";
 
 const ACTIVE_POLL_INTERVAL_MS = 8000;
 
 type JobsStore = {
   snapshot: JobsSnapshot | null;
   error: string | null;
-  pending: boolean;
 };
 
 // The job table is an external system shared by every page, so it lives outside
 // React and components subscribe to it.
-const EMPTY_STORE: JobsStore = { snapshot: null, error: null, pending: false };
+const EMPTY_STORE: JobsStore = { snapshot: null, error: null };
 
 let store: JobsStore = EMPTY_STORE;
 let inFlightRefresh: Promise<void> | null = null;
@@ -61,47 +59,8 @@ export function refreshJobs() {
   return inFlightRefresh;
 }
 
-export async function launchJob(
-  originalTask: string,
-  typeOfJob: JobType,
-  anchorFile?: File | null,
-  githubRepositoryId?: number,
-): Promise<Job | null> {
-  updateStore({ pending: true, error: null });
-  try {
-    return await requestJobLaunch(
-      originalTask,
-      typeOfJob,
-      anchorFile,
-      githubRepositoryId,
-    );
-  } catch (caught) {
-    updateStore({ error: describeError(caught, "The job could not be launched.") });
-    return null;
-  } finally {
-    updateStore({ pending: false });
-    // The job-specific monitor owns its own polling, so do not delay navigation
-    // on a second history read after the launch request has already succeeded.
-    void refreshJobs();
-  }
-}
-
-export async function endJob(jobId: string) {
-  updateStore({ pending: true, error: null });
-  try {
-    await requestJobEnd(jobId);
-    return true;
-  } catch (caught) {
-    updateStore({ error: describeError(caught, "The job could not be ended.") });
-    return false;
-  } finally {
-    updateStore({ pending: false });
-    await refreshJobs();
-  }
-}
-
 export function useJobs() {
-  const { snapshot, error, pending } = useSyncExternalStore(
+  const { snapshot, error } = useSyncExternalStore(
     subscribeToStore,
     getStore,
     getServerStore,
@@ -129,10 +88,7 @@ export function useJobs() {
     jobs,
     activeJob,
     hydrated: snapshot !== null,
-    pending,
     error,
     refresh: refreshJobs,
-    launch: launchJob,
-    end: endJob,
   };
 }

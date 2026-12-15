@@ -13,9 +13,9 @@ class SandboxDependencyTests(unittest.TestCase):
         self.assertIn("apparmor-profiles apparmor-utils bubblewrap", images)
         self.assertIn("bwrap-userns-restrict", images)
         self.assertIn('echo "bubblewrap=$(bwrap --version)"', images)
-        self.assertEqual(images.count("codex sandbox -- /bin/true"), 3)
+        self.assertEqual(images.count("codex sandbox -- /bin/true"), 2)
         self.assertEqual(
-            images.count("if [ ! -x /opt/multi-agent/venv/bin/python ]; then"), 3
+            images.count("if [ ! -x /opt/multi-agent/venv/bin/python ]; then"), 2
         )
         self.assertIn("--upgrade pip boto3 'mcp>=1.27,<2'", images)
 
@@ -23,7 +23,7 @@ class SandboxDependencyTests(unittest.TestCase):
         compute = (Path(__file__).resolve().parents[1] / "compute.tf").read_text(
             encoding="utf-8"
         )
-        normal_bootstrap = compute.split("  orchestrator_bootstrap =", 1)[1]
+        normal_bootstrap = compute.split("  software_builder_orchestrator_bootstrap =", 1)[1]
 
         self.assertNotIn("apt-get", normal_bootstrap)
         self.assertNotIn("bubblewrap", normal_bootstrap)

@@ -28,6 +28,7 @@ function harness(status = "running", type = "software_builder", completeDuringEn
       calls.push(command);
       const input = command.input;
       switch (command.name) {
+        case "ScanCommand": return { Items: [item, { ...item, type_of_job: "data_mining" }, { ...item, type_of_job: undefined }] };
         case "GetCommand": return { Item: { ...item } };
         case "TransactWriteCommand": {
           const job = input.TransactItems.find((entry) => entry.Put?.Item.original_task)?.Put.Item;
@@ -65,7 +66,6 @@ function harness(status = "running", type = "software_builder", completeDuringEn
     "@aws-sdk/lib-dynamodb": { DynamoDBDocumentClient: { from: () => new Client() }, ...commands },
     "next/server": { NextResponse: { json: (data, init) => new Response(JSON.stringify(data), init) } },
     "@/lib/aws": { awsClientOptions: () => ({}) },
-    "@/lib/task-count": { extractExpectedSubagentCount: async () => 1, TaskCountError: class extends Error {} },
     "@/lib/github-repositories": {
       getOrganizationRepository: async (id) => ({ id, fullName: "org/repo" }),
       GitHubApiError: class extends Error {}, GitHubConfigurationError: class extends Error {},
@@ -84,7 +84,7 @@ function harness(status = "running", type = "software_builder", completeDuringEn
       },
       Request, Response, URL, Buffer, TextDecoder, console, Error,
       process: { env: Object.fromEntries([
-        "JOBS_TABLE_NAME", "ORCHESTRATOR_LAUNCH_TEMPLATE_ID", "SOFTWARE_BUILDER_ORCHESTRATOR_LAUNCH_TEMPLATE_ID",
+        "JOBS_TABLE_NAME", "SOFTWARE_BUILDER_ORCHESTRATOR_LAUNCH_TEMPLATE_ID",
         "GITHUB_REPOSITORY_ASSIGNMENTS_TABLE_NAME", "GLOBAL_MEMORY_BUCKET_NAME", "AGENT_WORKSPACE_BUCKET_NAME",
       ].map((key) => [key, key])) },
     });
@@ -141,11 +141,29 @@ test("completion racing End Job returns terminal status without terminating anyt
   assert.deepEqual(calls.map((call) => call.name), ["GetCommand", "UpdateCommand", "GetCommand"]);
 });
 
-test("data-mining End Job retains existing termination behavior", async () => {
+test("history excludes unsupported and untyped records", async () => {
+  const { route } = harness();
+  const result = await route.GET();
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).jobs.map(job => job.typeOfJob), ["software_builder"]);
+});
+
+test("unsupported and missing types cannot launch even with valid software inputs", async () => {
+  const { route, calls } = harness();
+  const input = await launchRequest("").json();
+  for (const typeOfJob of ["data_mining", undefined]) {
+    const response = await route.POST(new Request("http://localhost/api/jobs", {
+      method: "POST", body: JSON.stringify({ ...input, typeOfJob }),
+    }));
+    assert.equal(response.status, 400);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("End Job rejects unsupported jobs without mutating AWS", async () => {
   const { route, calls } = harness("running", "data_mining");
-  assert.equal((await route.DELETE(endRequest())).status, 200);
-  assert.ok(calls.some((call) => call.name === "TerminateInstancesCommand"));
-  assert.ok(calls.some((call) => call.name === "TransactWriteCommand"));
+  assert.equal((await route.DELETE(endRequest())).status, 404);
+  assert.deepEqual(calls.map((call) => call.name), ["GetCommand"]);
 });
 
 test("software launch persists the trimmed REPROMPT with the task", async () => {

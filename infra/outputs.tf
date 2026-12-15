@@ -74,11 +74,6 @@ output "postgresql_ssm_parameter_names" {
   }
 }
 
-output "job_results_prefix" {
-  description = "S3 location under which each orchestrator writes its final output."
-  value       = "s3://${aws_s3_bucket.agent_workspace.id}/jobs/"
-}
-
 output "admin_server_iam_user_name" {
   description = "IAM user the admin server authenticates as. Create access keys locally; do not store them in Terraform state."
   value       = aws_iam_user.admin_server.name
@@ -129,11 +124,6 @@ output "github_writer_private_key_kms_alias" {
   value       = aws_kms_alias.github_writer_private_key.name
 }
 
-output "orchestrator_ami_id" {
-  description = "Prebaked AMI for on-demand orchestrators."
-  value       = local.orchestrator_ami_id
-}
-
 output "software_builder_orchestrator_ami_id" {
   description = "Independently built AMI used only by software-builder orchestrators."
   value       = local.software_builder_orchestrator_ami_id
@@ -142,16 +132,6 @@ output "software_builder_orchestrator_ami_id" {
 output "subagent_ami_id" {
   description = "Prebaked browser-enabled AMI used by the subagent manager Lambda."
   value       = local.subagent_ami_id
-}
-
-output "orchestrator_launch_template_id" {
-  description = "Launch template for a normal on-demand orchestrator run."
-  value       = aws_launch_template.orchestrator.id
-}
-
-output "orchestrator_launch_template_version" {
-  description = "Default version of the normal orchestrator launch template."
-  value       = aws_launch_template.orchestrator.default_version
 }
 
 output "software_builder_orchestrator_launch_template_id" {

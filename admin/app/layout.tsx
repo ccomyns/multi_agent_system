@@ -5,7 +5,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Research Control",
-  description: "Operations console for multi-agent financial research runs.",
+  description: "Operations console for Software Builder jobs and projects.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

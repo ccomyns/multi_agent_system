@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Database, Folder, RefreshCw, Search, Table2 } fr
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Sidebar } from "@/components/sidebar";
-import { ResultTable } from "@/components/data-mining-result-viewer";
+import { DatabaseTable } from "@/components/database-table";
 import type { DatabaseSummary, DatabaseTableSummary, DatabaseTablePage } from "@/lib/database-types";
 
 export function useResource<T>(url: string | null) {
@@ -77,7 +77,7 @@ export function DatabaseExplorer({ database }: { database: string }) {
   const [search, setSearch] = useState("");
   const visibleTables = tables.data?.tables.filter((table) => `${table.schema}.${table.name}`.toLowerCase().includes(search.toLowerCase()));
   return <ProjectFrame>
-    <Link className="data-mining-back-link project-back-link" href="/projects"><ArrowLeft size={14} />All databases</Link>
+    <Link className="job-back-link project-back-link" href="/projects"><ArrowLeft size={14} />All databases</Link>
     <header className="project-heading"><div><span className="eyebrow">Database</span><h1>{database}</h1><p>Browse tables and records. Data is read-only.</p></div><button className="project-refresh" onClick={() => { tables.reload(); records.reload(); }}><RefreshCw size={14} />Refresh</button></header>
     {!tables.data ? <LoadState error={tables.error} retry={tables.reload} label="Loading tables…" /> : !tables.data.tables.length ? <div className="project-panel project-state"><Table2 size={28} /><h2>No tables yet</h2><p>This database has no accessible user tables.</p></div> : <div className="project-database-layout">
       <aside className="project-table-nav" aria-label="Database tables"><h2>Tables <span>{tables.data.tables.length}</span></h2><label className="project-search"><Search size={14} /><span className="sr-only">Search tables</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a table…" /></label>
@@ -86,7 +86,7 @@ export function DatabaseExplorer({ database }: { database: string }) {
       </aside>
       <div className="project-table-content">
         {selected ? <div className="project-table-title"><Table2 size={16} /><strong>{selected.schema}.{selected.name}</strong><span>{records.data?.columns.length ?? "—"} columns</span></div> : null}
-        {!records.data ? <LoadState error={records.error} retry={records.reload} label="Loading records…" /> : selected ? <ResultTable table={{ id: "live-database", name: `${selected.schema}.${selected.name}`, primary_key: "", columns: records.data.columns.map((column) => ({ key: column.name, label: column.name, type: "text", hidden: false, nullable: column.nullable })), rows: records.data.rows }} pagination={{ page, pageSize: records.data.pageSize, hasMore: records.data.hasMore, onPageChange: setPage }} /> : null}
+        {!records.data ? <LoadState error={records.error} retry={records.reload} label="Loading records…" /> : selected ? <DatabaseTable name={`${selected.schema}.${selected.name}`} table={records.data} onPageChange={setPage} /> : null}
       </div>
     </div>}
   </ProjectFrame>;

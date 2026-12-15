@@ -2,7 +2,7 @@
 
 import {
   Bot,
-  Database,
+  History,
   Layers3,
   FolderKanban,
 } from "lucide-react";
@@ -10,8 +10,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const NAV_ITEMS = [
-  { href: "/jobs", label: "Data Miner", Icon: Database },
   { href: "/software", label: "Software Builder", Icon: Bot },
+  { href: "/jobs/saved", label: "Saved Jobs", Icon: History },
   { href: "/projects", label: "Project Management", Icon: FolderKanban },
 ] as const;
 
@@ -20,7 +20,7 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <Link className="brand" href="/jobs" aria-label="Research Control home">
+      <Link className="brand" href="/software" aria-label="Research Control home">
         <span className="brand-mark" aria-hidden="true">
           <Layers3 size={19} strokeWidth={1.8} />
         </span>
@@ -33,7 +33,7 @@ export function Sidebar() {
       <nav className="sidebar-nav" aria-label="Primary">
         {NAV_ITEMS.map(({ href, label, Icon }) => {
           const isActive =
-            pathname === href || pathname.startsWith(`${href}/`);
+            (href === "/jobs/saved" && pathname.startsWith("/jobs/")) || pathname === href || pathname.startsWith(`${href}/`);
           return (
             <Link
               key={href}

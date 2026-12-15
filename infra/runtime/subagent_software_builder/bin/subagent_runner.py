@@ -73,7 +73,7 @@ def execute(command, deadline, telemetry, session):
 
 
 def publish_terminal(s3, bucket, prefix, state, **details):
-    """Use the mining terminal-status -> marker -> S3 termination-request flow."""
+    """Publish status and a terminal marker before requesting termination."""
     runtime_prefix = prefix + '_runtime'
     identity = {
         'schema_version': 1, 'state': state,

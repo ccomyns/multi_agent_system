@@ -11,7 +11,7 @@ export default async function SubagentDetailPage({
     <div className="app-shell app-layout">
       <Sidebar />
       <div className="app-body">
-        <main className="data-mining-result-main">
+        <main className="job-result-main">
           <AgentTelemetryDetail jobId={jobId} agentId={agentId} />
         </main>
       </div>

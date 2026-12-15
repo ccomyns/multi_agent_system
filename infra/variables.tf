@@ -10,17 +10,6 @@ variable "project_name" {
   default     = "financial-research-agents"
 }
 
-variable "max_active_subagents" {
-  description = "Hard maximum number of active subagents per orchestrator."
-  type        = number
-  default     = 12
-
-  validation {
-    condition     = var.max_active_subagents >= 1 && var.max_active_subagents <= 100
-    error_message = "max_active_subagents must be between 1 and 100."
-  }
-}
-
 variable "subagent_instance_type" {
   description = "EC2 instance type launched for each subagent."
   type        = string
@@ -144,18 +133,6 @@ variable "vercel_access_token_ssm_parameter_name" {
   }
 }
 
-variable "orchestrator_model" {
-  description = "Codex model used by the real orchestrator runner."
-  type        = string
-  default     = "gpt-5.6-terra"
-}
-
-variable "subagent_model" {
-  description = "Model passed to the custom spawn_agent MCP server for remote subagents."
-  type        = string
-  default     = "gpt-5.6-luna"
-}
-
 variable "software_builder_orchestrator_model" {
   description = "Codex model used by the software-builder orchestrator."
   type        = string
@@ -191,24 +168,13 @@ variable "subagent_ttl_seconds" {
 }
 
 variable "agent_image_version" {
-  description = "Semantic version assigned to shared Image Builder components and the data-mining subagent base recipe. Increment this only for baked dependency or downloader changes."
+  description = "Semantic version assigned to shared Image Builder components and the software subagent base recipe. Increment this only for baked dependency or downloader changes."
   type        = string
   default     = "1.1.6"
 
   validation {
     condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.agent_image_version))
     error_message = "agent_image_version must be a semantic version such as 1.0.0."
-  }
-}
-
-variable "orchestrator_image_version" {
-  description = "Semantic version assigned to the data-mining orchestrator base component and recipe. Increment this only for baked dependency or downloader changes."
-  type        = string
-  default     = "1.1.8"
-
-  validation {
-    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.orchestrator_image_version))
-    error_message = "orchestrator_image_version must be a semantic version such as 1.0.1."
   }
 }
 

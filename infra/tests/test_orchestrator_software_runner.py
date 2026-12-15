@@ -21,19 +21,12 @@ if "boto3" not in sys.modules:
     boto3_stub.client = Mock()
     sys.modules["boto3"] = boto3_stub
 
-ORCHESTRATOR_BIN_DIR = (
-    Path(__file__).resolve().parents[1]
-    / "runtime"
-    / "orchestrator"
-    / "bin"
-)
 SOFTWARE_BUILDER_BIN_DIR = (
     Path(__file__).resolve().parents[1]
     / "runtime"
     / "orch_software_builder"
     / "bin"
 )
-sys.path.insert(0, str(ORCHESTRATOR_BIN_DIR))
 sys.path.insert(0, str(SOFTWARE_BUILDER_BIN_DIR))
 
 
@@ -46,11 +39,6 @@ def load_module(name: str, filename: str, bin_dir: Path):
     return module
 
 
-data_mining_entrypoint_module = load_module(
-    "data_mining_orchestrator_entrypoint",
-    "orchestrator_entrypoint.py",
-    ORCHESTRATOR_BIN_DIR,
-)
 software_builder_entrypoint_module = load_module(
     "software_builder_orchestrator_entrypoint",
     "orchestrator_entrypoint.py",
@@ -114,10 +102,6 @@ class SoftwareRunnerSeparationTests(unittest.TestCase):
             software_recipe,
         )
         self.assertIn("aws_imagebuilder_component.subagent_browser_tools.arn", software_recipe)
-        self.assertNotIn(
-            "aws_imagebuilder_component.data_mining_orchestrator_base_runtime.arn",
-            software_recipe,
-        )
 
     def test_all_runtimes_are_hash_pinned_and_installed_at_launch(self) -> None:
         infra = Path(__file__).resolve().parents[1]
@@ -126,40 +110,23 @@ class SoftwareRunnerSeparationTests(unittest.TestCase):
         iam = (infra / "iam.tf").read_text(encoding="utf-8")
         images = (infra / "images.tf").read_text(encoding="utf-8")
 
-        self.assertIn("system/runtime/orchestrator-data-mining/", artifacts)
         self.assertIn("system/runtime/software-builder/", artifacts)
-        self.assertIn("system/runtime/subagent-data-mining/", artifacts)
-        self.assertEqual(compute.count("ORCHESTRATOR_RUNTIME_S3_KEY="), 2)
-        self.assertEqual(compute.count("ORCHESTRATOR_RUNTIME_SHA256="), 2)
+        self.assertIn("system/runtime/subagent-software-builder/", artifacts)
+        self.assertEqual(compute.count("ORCHESTRATOR_RUNTIME_S3_KEY="), 1)
+        self.assertEqual(compute.count("ORCHESTRATOR_RUNTIME_SHA256="), 1)
         self.assertNotIn("SOFTWARE_BUILDER_RUNTIME_S3_KEY=", compute)
         self.assertIn(
             "user_data = base64encode(local.software_builder_orchestrator_bootstrap)",
             compute,
         )
         orchestrator_policy = iam.split(
-            'resource "aws_iam_role_policy" "orchestrator"', 1
+            'resource "aws_iam_role_policy" "software_builder_orchestrator"', 1
         )[1].split('resource "aws_iam_role" "image_builder"', 1)[0]
-        subagent_policy = iam.split(
-            'resource "aws_iam_role_policy" "subagent"', 1
-        )[1].split('resource "aws_iam_role" "orchestrator"', 1)[0]
-        self.assertIn("ReadIsolatedOrchestratorRuntimes", orchestrator_policy)
-        self.assertIn("system/runtime/orchestrator-data-mining/*", orchestrator_policy)
         self.assertIn("system/runtime/software-builder/*", orchestrator_policy)
-        self.assertIn("ReadDataMiningSubagentRuntime", subagent_policy)
-        self.assertIn("system/runtime/subagent-data-mining/*", subagent_policy)
         self.assertIn(
             "ExecStart=/usr/local/bin/run-runtime-orchestrator",
             images,
         )
-        data_mining_component = images.split(
-            'resource "aws_imagebuilder_component" "data_mining_orchestrator_base_runtime"',
-            1,
-        )[1].split(
-            'resource "aws_imagebuilder_component" "software_builder_base_runtime"',
-            1,
-        )[0]
-        self.assertNotIn("software_builder_runtime", data_mining_component)
-        self.assertNotIn("aws_s3_object", data_mining_component)
 
         software_component = images.split(
             'resource "aws_imagebuilder_component" "software_builder_base_runtime"',
@@ -168,13 +135,12 @@ class SoftwareRunnerSeparationTests(unittest.TestCase):
             'resource "aws_imagebuilder_component" "subagent_browser_tools"',
             1,
         )[0]
-        self.assertNotIn("data_mining_orchestrator_runtime", software_component)
         self.assertNotIn("aws_s3_object", software_component)
 
         subagent_component = images.split(
-            'resource "aws_imagebuilder_component" "data_mining_subagent_base_runtime"',
+            'resource "aws_imagebuilder_component" "software_subagent_base_runtime"',
             1,
-        )[1].split('resource "aws_imagebuilder_image_recipe" "orchestrator"', 1)[0]
+        )[1].split('resource "aws_imagebuilder_image_recipe" "software_builder_orchestrator"', 1)[0]
         self.assertNotIn("aws_s3_object", subagent_component)
         self.assertNotIn('action = "S3Download"', images)
 
@@ -187,18 +153,7 @@ class SoftwareRunnerSeparationTests(unittest.TestCase):
         self.assertIn("SUBAGENT_RUNTIME_S3_KEY=", manager_source)
         self.assertIn("SUBAGENT_RUNTIME_SHA256=", manager_source)
 
-    def test_dispatchers_reject_the_other_runtime_job_type(self) -> None:
-        self.assertEqual(
-            data_mining_entrypoint_module.runner_path(
-                "data_mining", ORCHESTRATOR_BIN_DIR
-            ).name,
-            "orchestrator_runner.py",
-        )
-        with self.assertRaisesRegex(RuntimeError, "unsupported TYPE_OF_JOB"):
-            data_mining_entrypoint_module.runner_path(
-                "software_builder", ORCHESTRATOR_BIN_DIR
-            )
-
+    def test_dispatcher_rejects_other_job_types(self) -> None:
         self.assertEqual(
             software_builder_entrypoint_module.runner_path(
                 "software_builder", SOFTWARE_BUILDER_BIN_DIR
@@ -228,7 +183,7 @@ class SoftwareRunnerSeparationTests(unittest.TestCase):
         compute = (infra / "compute.tf").read_text(encoding="utf-8")
 
         self.assertEqual(
-            images.count("ExecStart=/usr/local/bin/run-runtime-orchestrator"), 2
+            images.count("ExecStart=/usr/local/bin/run-runtime-orchestrator"), 1
         )
         self.assertIn("ExecStart=/usr/local/bin/run-runtime-subagent", images)
         self.assertNotIn("/opt/multi-agent/runtime/bin/", images)
@@ -240,12 +195,7 @@ class SoftwareRunnerSeparationTests(unittest.TestCase):
     def test_software_builder_git_author_is_set_at_instance_startup(self) -> None:
         infra = Path(__file__).resolve().parents[1]
         compute = (infra / "compute.tf").read_text(encoding="utf-8")
-        data_mining_bootstrap, software_builder_bootstrap = compute.split(
-            "software_builder_orchestrator_bootstrap =", 1
-        )
-
-        self.assertNotIn("GIT_AUTHOR_NAME=", data_mining_bootstrap)
-        self.assertNotIn("GIT_AUTHOR_EMAIL=", data_mining_bootstrap)
+        software_builder_bootstrap = compute.split("software_builder_orchestrator_bootstrap =", 1)[1]
         self.assertIn(
             "GIT_AUTHOR_NAME=${jsonencode(var.software_builder_git_author_name)}",
             software_builder_bootstrap,
@@ -261,32 +211,19 @@ class SoftwareRunnerSeparationTests(unittest.TestCase):
         database = (infra / "database.tf").read_text(encoding="utf-8")
         iam = (infra / "iam.tf").read_text(encoding="utf-8")
 
-        normal_launch_template = compute.split(
-            'resource "aws_launch_template" "orchestrator"', 1
-        )[1].split(
-            'resource "aws_launch_template" "software_builder_orchestrator"', 1
-        )[0]
         software_launch_template = compute.split(
             'resource "aws_launch_template" "software_builder_orchestrator"', 1
         )[1]
-        normal_policy = iam.split(
-            'resource "aws_iam_role_policy" "orchestrator"', 1
-        )[1].split(
-            'resource "aws_iam_role" "software_builder_orchestrator"', 1
-        )[0]
         software_policy = iam.split(
             'resource "aws_iam_role_policy" "software_builder_orchestrator"', 1
         )[1].split('resource "aws_iam_role" "image_builder"', 1)[0]
-
         self.assertNotIn("POSTGRESQL_SSM_PARAMETER_PREFIX=", compute)
-        self.assertNotIn("software_builder_database_client", normal_launch_template)
         self.assertIn("software_builder_database_client", software_launch_template)
         self.assertIn(
             'resource "aws_security_group" "software_builder_database_client"',
             database,
         )
         self.assertIn("security_groups = [aws_security_group.postgresql.id]", database)
-        self.assertNotIn("ReadPostgresqlCredentials", normal_policy)
         self.assertNotIn("ReadPostgresqlCredentials", software_policy)
         self.assertNotIn('"ssm:GetParameters"', software_policy)
         self.assertNotIn("local.postgresql_ssm_parameter_prefix", software_policy)

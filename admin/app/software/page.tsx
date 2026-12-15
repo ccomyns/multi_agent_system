@@ -444,8 +444,6 @@ export default function SoftwareBuilderPage() {
 
       const job = await requestJobLaunch(
         originalTask,
-        "software_builder",
-        null,
         repository.id,
         project || undefined,
         database?.name,

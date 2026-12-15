@@ -70,7 +70,7 @@ failures also mark the job failed. Codex reports deployment outcomes in its fina
 message, and the publisher records successful deployments on the job.
 
 The monitor displays **Wrapping up…** and disables repeated end requests while
-the worker finishes. Data-mining end-job behavior is unchanged.
+the worker finishes.
 
 ## Observability and verification
 
@@ -101,7 +101,7 @@ Protocol reference: https://learn.chatgpt.com/docs/app-server
 
 ## Research agents
 
-Software-builder models are configured independently of data mining:
+Software Builder uses these models.
 `software_builder_orchestrator_model` defaults to `gpt-6-sol`, and
 `software_builder_subagent_model` defaults to `gpt-6-luna`.
 

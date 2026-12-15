@@ -30,7 +30,7 @@ export function ProjectFileBrowser({ project, path }: { project: string; path: s
   const parts = path.split("/").filter(Boolean);
   const parent = parts.slice(0, -1).join("/");
   return <ProjectFrame>
-    <Link className="data-mining-back-link project-back-link" href="/projects?tab=storage"><ArrowLeft size={14} />All project folders</Link>
+    <Link className="job-back-link project-back-link" href="/projects?tab=storage"><ArrowLeft size={14} />All project folders</Link>
     <header className="project-heading"><div><span className="eyebrow">File Storage</span><h1>{project}</h1><p>Browse the files and folders in this project.</p></div><button className="project-refresh" onClick={reload}><RefreshCw size={14} />Refresh</button></header>
     <nav className="project-breadcrumbs" aria-label="Folder breadcrumbs"><Link href="/projects?tab=storage">File Storage</Link><ChevronRight size={13} /><Link href={base} aria-current={!path ? "page" : undefined}>{project}</Link>{parts.map((part, index) => <span key={index}><ChevronRight size={13} /><Link href={folderLink(`${parts.slice(0, index + 1).join("/")}/`)} aria-current={index === parts.length - 1 ? "page" : undefined}>{part}</Link></span>)}</nav>
     <section className="project-panel project-file-panel" aria-label="Project files and folders">

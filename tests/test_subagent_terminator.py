@@ -32,9 +32,9 @@ if "botocore.exceptions" not in sys.modules:
 from src.subagent_terminator import handler
 
 
-class SubagentTerminatorTests(unittest.TestCase):
+class SoftwareSubagentTerminatorTests(unittest.TestCase):
     job_id = "job_abc1_1234abcd"
-    agent_id = "agent-0123456789abcdef01234567"
+    agent_id = "sw-" + "a" * 32
     orchestrator_id = "i-1234567890abcdef0"
     instance_id = "i-abcdef01234567890"
 
@@ -42,7 +42,6 @@ class SubagentTerminatorTests(unittest.TestCase):
         self.environment = patch.dict(
             os.environ,
             {
-                "AGENT_WORKSPACE_BUCKET_NAME": "agent-workspace-bucket",
                 "STATE_TABLE_NAME": "state-table",
                 "GLOBAL_MEMORY_BUCKET_NAME": "memory-bucket",
             },
@@ -57,7 +56,7 @@ class SubagentTerminatorTests(unittest.TestCase):
 
     @property
     def prefix(self) -> str:
-        return f"jobs/{self.job_id}/agents/{self.agent_id}"
+        return f"Health Research/{self.agent_id}/_runtime"
 
     def request(self, state: str = "completed") -> dict[str, object]:
         marker = "completed.md" if state == "completed" else "failure.md"
@@ -90,9 +89,9 @@ class SubagentTerminatorTests(unittest.TestCase):
                 {
                     "eventSource": "aws:s3",
                     "s3": {
-                        "bucket": {"name": "agent-workspace-bucket"},
+                        "bucket": {"name": "memory-bucket"},
                         "object": {
-                            "key": f"{self.prefix}/termination/request.json",
+                            "key": f"{self.prefix}/termination/request.json".replace(" ", "+"),
                             "versionId": "request-version",
                         },
                     },
@@ -139,6 +138,9 @@ class SubagentTerminatorTests(unittest.TestCase):
                 "state": "RUNNING",
             }
         }
+        table.get_item.return_value["Item"].update(
+            software=True, output_bucket="memory-bucket", output_prefix=f"Health Research/{self.agent_id}/"
+        )
         return s3, table, ec2
 
     def test_terminal_request_terminates_exact_validated_instance(self) -> None:
@@ -198,43 +200,6 @@ class SubagentTerminatorTests(unittest.TestCase):
         self.assertEqual(
             result["results"][0]["reason"], "termination_already_requested"
         )
-
-    def test_failed_request_uses_the_failure_marker_before_termination(self) -> None:
-        request = self.request("failed")
-        status = self.status("failed")
-        status["error"] = "Codex failed"
-        s3, table, ec2 = self.clients(request=request, status=status)
-
-        def client(name: str):
-            return {"s3": s3, "table": table, "ec2": ec2}[name]
-
-        with patch.object(handler, "_client", side_effect=client):
-            handler.lambda_handler(self.event(), None)
-
-        s3.head_object.assert_called_once_with(
-            Bucket="agent-workspace-bucket",
-            Key=f"{self.prefix}/result/failure.md",
-        )
-        ec2.terminate_instances.assert_called_once_with(InstanceIds=[self.instance_id])
-
-
-class SoftwareSubagentTerminatorTests(SubagentTerminatorTests):
-    agent_id = "sw-" + "a" * 32
-
-    @property
-    def prefix(self):
-        return f"Health Research/{self.agent_id}/_runtime"
-
-    def event(self):
-        event = super().event()
-        event['Records'][0]['s3']['bucket']['name'] = 'memory-bucket'
-        event['Records'][0]['s3']['object']['key'] = event['Records'][0]['s3']['object']['key'].replace(' ', '+')
-        return event
-
-    def clients(self, **kwargs):
-        s3, table, ec2 = super().clients(**kwargs)
-        table.get_item.return_value['Item'].update(software=True, output_bucket='memory-bucket', output_prefix=f'Health Research/{self.agent_id}/')
-        return s3, table, ec2
 
     def test_failed_request_uses_the_failure_marker_before_termination(self):
         s3, table, ec2 = self.clients(request=self.request('failed'), status=self.status('failed'))

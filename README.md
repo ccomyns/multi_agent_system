@@ -1,168 +1,33 @@
-# Multi-Agent Financial Research System
+# Multi-Agent Software Builder
 
-An early-stage system for coordinating EC2-based financial research agents. The
-current implementation contains:
-
-- Independently built Ubuntu 24.04 AMIs for data-mining orchestrators,
-  software-builder orchestrators, and browser-enabled subagents.
-- Separate on-demand `t3.large` launch templates for data-mining and
-  software-builder orchestrators; Terraform creates no persistent orchestrator.
-- A Lambda function that launches subagent EC2 instances.
-- A dedicated S3-triggered Lambda that terminates a subagent only after its
-  trusted runner publishes durable terminal artifacts.
-- A separate GitHub credential-broker Lambda that mints one-hour writer tokens
-  for exactly the repository assigned to an active software-builder job.
-- Separate trusted data-mining and software-builder entrypoints, each of which
-  rejects the other job type.
-- A real subagent runtime that downloads S3 task specifications, runs Codex,
-  publishes a research summary, structured JSON dataset, and terminal marker,
-  then self-terminates.
-- A hard limit of twelve active subagents per orchestrator.
-- A hard limit of one active multi-agent job, enforced by a DynamoDB lock item.
-- DynamoDB transactions for concurrency state.
-- Separate S3 buckets for lifecycle audit records, durable global memory, and
-  per-job agent workspaces.
-- EventBridge reconciliation when subagent instances terminate.
-- A Next.js operations console.
-
-No infrastructure is created by cloning or building this repository.
+The admin console opens at `/software`. Choose or create a GitHub repository
+and S3 project, optionally select a managed PostgreSQL database, then submit
+the task and system prompts. A launch starts a billable EC2 instance.
 
 ## Architecture
 
-The orchestrator invokes the subagent manager Lambda with an orchestrator ID and
-a stable request ID. Lambda atomically reserves a slot in DynamoDB before it
-calls EC2. DynamoDB, rather than Lambda memory, enforces the concurrency limit
-across concurrent Lambda containers.
+The Next.js server validates the selection and writes the job, repository
+assignment and active-job lock in one DynamoDB transaction. It launches the
+Software Builder EC2 template with the job ID and `software_builder` type.
+Only one job can run at a time. The orchestrator uses scoped credentials to
+work in the selected repository and project, delegates research to isolated
+subagents and can publish to Vercel. End Job requests a graceful finish so
+the orchestrator can publish before releasing the lock.
 
-```text
-Browser --job_id--> Admin server --DynamoDB transaction--> job record + active-job lock
-                          |
-                          +--conditional write--> trusted GitHub repository assignment
-                          |
-                          +--launch template--> EC2 orchestrator (one per run)
-                                      |
-                                      +--invoke--> GitHub token broker
-                                      |                 |
-                                      |                 +--> job + assignment validation
-                                      |                 +--> SSM/KMS writer App key
-                                      |                 +--> one-repository GitHub token
-                                      |
-                                      v
-                             Lambda subagent manager -----> EC2 subagents
-                                      |                         |
-                                      +----> DynamoDB state     +----> S3 summary + JSON data
-                                      |                         +----> terminal marker + request
-                                      |
-                                      +----> S3 audit records
+- `admin/` contains the UI and server routes.
+- `infra/` defines the infrastructure and packages both runtimes.
+- [Orchestrator runtime](infra/runtime/orch_software_builder/README.md) covers
+  the conversation loop, prompts, telemetry and shutdown.
+- `infra/runtime/subagent_software_builder/` contains the research worker.
+- `src/` contains the credential brokers, publisher and agent lifecycle Lambdas.
 
-S3 termination request -----> Lambda terminator -----> EC2 termination
-Subagent terminated event -----> EventBridge -----> Lambda reconciliation
-```
+## Admin console
 
-The audit bucket is an append-only lifecycle destination. The global-memory
-bucket holds durable knowledge across jobs, while the agent-workspace bucket
-holds task specifications, intermediate artifacts, and results under
-`jobs/<job_id>/`. DynamoDB is the operational source of truth for active counts
-and agent state. Data-mining orchestrators and subagents have read-only access
-to global memory. A software-builder orchestrator receives refreshable,
-short-lived credentials for only its assigned top-level project folder and can
-read, create, overwrite, and delete objects inside that folder. Runtime status,
-telemetry, and debug output continue to use the agent workspace. Each subagent
-item includes its
-orchestrator ID, agent ID, AMI ID, instance type, TTL, state, EC2 instance ID,
-and lifecycle timestamps. A real subagent downloads
-`jobs/<job_id>/agents/<agent_id>/input.json`, keeps all working files under
-`/work`, and writes `/summary/summary.md` plus `/summary/results.json`. The
-supervisor adds the trusted agent ID when it uploads the dataset as
-`results_<agent_id>.json`, then uploads those data products,
-writes a brief `/result/completed.md` or `/result/failure.md` terminal marker,
-publishes a machine-readable status record, and then writes a trusted
-`termination/request.json`. S3 invokes a dedicated terminator Lambda, which
-validates the request, status, marker, DynamoDB agent identity, and EC2 instance
-before requesting termination. Guest shutdown and the 30-minute TTL remain
-independent fallbacks.
-The orchestrator's local MCP server waits on the active agent IDs and returns as
-soon as any one terminal marker appears, without downloading the marker itself.
-It downloads only that agent's summary and JSON dataset, letting the orchestrator
-process the result, refill the freed slot, and immediately wait on the remaining
-agents. The 30-minute TTL is a hard backstop for hung runs, not the normal
-completion mechanism.
+Saved Jobs lists software builds. Project Management browses S3 folders and
+database tables. Select an orchestrator to open telemetry and the published
+website link when available.
 
-The orchestrator service reads the trusted `TypeOfJob` EC2 tag into
-`TYPE_OF_JOB` and starts `orchestrator_entrypoint.py`. Data-mining jobs continue
-to use `orchestrator_runner.py`, including its subagent MCP server. Software
-jobs use `orchestrator_software_runner.py`; that runner neither imports the
-data-mining runner nor configures the subagent MCP server. It asks the GitHub
-broker for the assigned repository, clones it under the software job directory,
-and starts Codex with the cloned repository root as its working directory.
-When a global-memory project is selected, a second broker validates the active
-job and immutable project assignment before issuing a session-tagged IAM role
-limited to that exact S3 prefix. The Codex process receives it through an AWS
-`credential_process`, so long runs refresh credentials without broadening the
-scope.
-Their durable sources are separated under `infra/runtime/orchestrator/` and
-`infra/runtime/orch_software_builder/`, respectively. The data-mining subagent
-has a third source tree under `infra/runtime/subagent/`. Terraform packages all
-three as independent, content-addressed S3 artifacts. Each instance downloads
-and verifies exactly its own artifact at launch, so a runtime edit does not
-rebuild any AMI and logs can identify the exact artifact digest in use.
-
-Before a successful orchestrator shuts down, it uploads three durable outputs
-under `jobs/<job_id>/result/`: `plan.md`, the narrative `final.md`, and a
-structured `final_result.json`. The orchestrator chooses the JSON structure that
-best fits the task and its collected subagent data; the runner only validates
-that the file is a non-empty JSON object or array before publication.
-
-Jobs live in a second table, `<project>-jobs`, which holds two kinds of items:
-one job record per run (`pk = JOB#<job_id>`) and a single lock item
-(`pk = ACTIVE_JOB`). The lock's `active_job_id` references the active job
-record's `pk`. The browser mints the `job_id` and posts it to the admin server,
-which issues one transaction containing conditional lock and job writes. A
-software-builder transaction also writes its immutable trusted repository and
-required global-memory project assignment in that transaction. The lock succeeds only if no job is active,
-and the job write succeeds only if that `job_id` has never been used. Only when
-the transaction commits does the admin server call `ec2:RunInstances`; the
-returned instance ID is stored as
-`orchestrator_instance_id` and also serves as the join key into the subagent
-state table. A job's `status` is `initializing`, `running`, `completed`, or
-`failed`. Ending a job terminates its orchestrator and
-deletes the lock in one transaction, so the lock can never outlive the job that
-owns it.
-
-Terraform builds the launch templates and AMIs but launches no runtime
-orchestrator or subagent. EC2 Image Builder temporarily launches build/test
-instances while creating each AMI and terminates those workers after the build.
-The admin backend chooses the data-mining or software-builder launch template
-from the validated job type and terminates the instance when the run is complete.
-
-## Repository
-
-```text
-admin/                  Next.js admin console
-infra/                  Terraform configuration
-infra/runtime/orchestrator/ Data-mining orchestrator runtime
-infra/runtime/orch_software_builder/ Software-builder orchestrator runtime
-src/subagent_manager/   Lambda implementation
-src/subagent_terminator/ S3-triggered terminal-artifact termination Lambda
-src/github_token_broker/ Repository-scoped GitHub credential broker
-src/project_credentials_broker/ Project-scoped AWS credential broker
-tests/                  Python and Node.js unit tests
-```
-
-## Admin Console
-
-The console models exactly one active multi-agent run. It shows:
-
-- Orchestrator EC2 state and host utilization.
-- The current research objective and elapsed time.
-- Active capacity against the twelve-agent limit.
-- Searchable and filterable subagent assignments, instances, and activity.
-
-Launch a Job is backed by the jobs table through `/api/jobs`; the legacy root
-overview still uses typed mock data. AWS credentials stay on the Next.js server,
-so browser code never receives credentials or calls `RunInstances` directly.
-
-Successful data-mining launches navigate to `/jobs/<job_id>`. That page polls a
+Successful launches navigate to `/jobs/<job_id>`. That page polls a
 server-side monitor endpoint which combines compact job and subagent DynamoDB
 projections with the live orchestrator EC2 state. Full S3 telemetry and event
 history are loaded only when an orchestrator or subagent card is opened. The
@@ -183,50 +48,34 @@ aws iam create-access-key --user-name "$(terraform output -raw admin_server_iam_
 The user's policy spans DynamoDB (job table transactions and read access to
 subagent state), EC2 (`RunInstances`, `CreateTags`, `DescribeInstances`, and
 `TerminateInstances` limited to instances tagged `Role=orchestrator`), IAM
-(`PassRole` for the orchestrator instance profiles, restricted to EC2), and S3
+(`PassRole` for the orchestrator instance profile, restricted to EC2), and S3
 (inspection of the system's data buckets plus project creation in global memory).
 
 Use a supported Node.js LTS release. Node 24 is specified in `admin/.nvmrc`.
 
 ```bash
 cd admin
-nvm use
-npm install
+# Use Node 24 (nvm use if you use nvm)
+npm ci
 npm run dev
 ```
 
 Open `http://localhost:3000`.
 
-On the new-job page, a user can drop one JSON or Excel anchor file anywhere in
-the UI (or use the paperclip button) before launching the job. Files are limited
-to 25 MB and stored at the private `jobs/<job_id>/input/anchor-data` key in the agent
-workspace bucket. Only the orchestrator can download the raw file; it passes
-the values needed for each anchor record to subagents through a rolling window
-of up to twelve active agents.
+Configure `admin/.env.local` from `admin/.env.example`. Use the Terraform
+outputs for the jobs, state and repository assignments tables, workspace and
+global memory buckets, and `SOFTWARE_BUILDER_ORCHESTRATOR_LAUNCH_TEMPLATE_ID`.
+Set the matching AWS region. The template version defaults to `$Default`.
+Provision the Codex auth JSON as a SecureString at the path reported by
+`terraform output -raw codex_auth_ssm_parameter_name`.
 
-Completed data-mining jobs preferentially publish a versioned one- or two-table
-JSON result. The orchestrator detail page renders compliant results as a
-read-only, paginated spreadsheet with table tabs. Any other valid JSON result
-still completes normally and is displayed in a formatted JSON fallback view.
-
-To launch real jobs, copy `admin/.env.example` to `admin/.env.local` and set
-`JOBS_TABLE_NAME`, `ORCHESTRATOR_LAUNCH_TEMPLATE_ID`,
-`ORCHESTRATOR_LAUNCH_TEMPLATE_VERSION`,
-`SOFTWARE_BUILDER_ORCHESTRATOR_LAUNCH_TEMPLATE_ID`,
-`SOFTWARE_BUILDER_ORCHESTRATOR_LAUNCH_TEMPLATE_VERSION`,
-`GITHUB_REPOSITORY_ASSIGNMENTS_TABLE_NAME`, and `AWS_REGION`
-from the Terraform outputs. Launching a job starts a billable `t3.large`
-orchestrator that runs until the job is ended from the console.
-
-Set `AGENT_WORKSPACE_BUCKET_NAME`, `GLOBAL_MEMORY_BUCKET_NAME`, and
-`STATE_TABLE_NAME` from the corresponding Terraform outputs for anchor files,
-job monitoring, result artifacts, and project uploads.
 
 Frontend validation:
 
 ```bash
 npm run lint
 npm run typecheck
+node --test tests/*.test.mjs
 npm run build
 npm audit
 ```
@@ -239,6 +88,7 @@ Create a local environment and run the unit tests:
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s infra/tests -v
 node --test tests/github_token_broker.test.mjs
 ```
 
@@ -533,23 +383,11 @@ SecureString values use the account's standard SSM encryption key. IAM permits
 the broker to read only owner/status parameters and the publisher to read only
 app/status parameters; the admin manages provisioning records and both secrets.
 
-Applying this configuration builds three independently versioned base AMIs:
+### Runtime images
 
-- Data-mining orchestrator: Codex CLI, DuckDB CLI, Python dependencies, and a
-  launch-time runtime downloader.
-- Software-builder orchestrator: an independently versioned base AMI containing
-  Codex CLI, Git, Playwright, Chromium, Python dependencies, and a launch-time
-  runtime downloader. Playwright is installed globally; Chromium is available
-  as `chromium`, with browser binaries in `/opt/ms-playwright`. The runner sets
-  `PLAYWRIGHT_BROWSERS_PATH` for agent commands. Adding these baked dependencies
-  requires building image version `1.0.3` and updating the launch template;
-  updating the runtime ZIP alone does not install them.
-- Data-mining subagent: Codex CLI, DuckDB CLI, Playwright, Chromium, Python
-  dependencies, and a launch-time runtime downloader.
-
-Terraform packages the data-mining orchestrator, software-builder orchestrator,
-data-mining subagent, and software-research subagent sources as four isolated,
-content-addressed S3 ZIPs. Software research agents reuse the existing subagent AMI.
+Terraform builds two Ubuntu base images. The orchestrator includes Git, Codex,
+Playwright and Chromium. The subagent includes Codex, DuckDB and browser tools.
+Terraform packages the two runtime directories as content-addressed S3 ZIPs.
 Each instance receives only its own artifact key and SHA-256 and verifies it
 before execution. Runtime-only edits therefore update the S3 object and launch
 configuration without rebuilding any AMI.
@@ -571,7 +409,6 @@ The current versions are:
 
 ```hcl
 codex_cli_version = "0.156.1"
-orchestrator_image_version = "1.1.8"
 software_builder_orchestrator_image_version = "1.0.4"
 agent_image_version = "1.1.6"
 ```
@@ -666,7 +503,7 @@ The only bootstrap read exceptions are its exact runtime ZIP and the Codex auth
 parameter. Each role has a managed permissions boundary; the per-agent inline
 policy supplies the literal folder restriction. The manager removes roles and
 profiles in the EC2 termination-event handler after confirmed VM termination.
-Software agents use the same event-driven termination flow as mining: upload
+Software agents upload
 status, a terminal marker, then a termination request to S3. The existing
 terminator Lambda validates the job, instance and assigned folder before calling
 EC2 termination. Software requests remain within their assigned global-memory

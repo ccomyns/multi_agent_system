@@ -17,7 +17,6 @@ import type {
   OrchestratorProgress,
 } from "@/lib/job-monitor";
 import {
-  DEFAULT_JOB_TYPE,
   isJobType,
   JOB_ID_PATTERN,
 } from "@/lib/jobs";
@@ -26,7 +25,7 @@ import type { Job, JobStatus } from "@/lib/jobs";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const AGENT_ID_PATTERN = /^(?:agent-[0-9a-f]{24}|sw-[0-9a-f]{32})$/;
+const AGENT_ID_PATTERN = /^sw-[0-9a-f]{32}$/;
 const TERMINAL_EC2_STATES = new Set(["shutting-down", "stopped", "terminated"]);
 const JOB_STATUSES: JobStatus[] = ["initializing", "running", "completed", "failed"];
 
@@ -91,6 +90,7 @@ function toJob(item: Record<string, unknown> | undefined): Job | null {
   }
   const record = item as JobItem;
   if (
+    !isJobType(record.type_of_job) ||
     typeof record.job_id !== "string" ||
     typeof record.original_task !== "string" ||
     typeof record.created_at !== "string" ||
@@ -101,7 +101,7 @@ function toJob(item: Record<string, unknown> | undefined): Job | null {
   return {
     jobId: record.job_id,
     originalTask: record.original_task,
-    typeOfJob: isJobType(record.type_of_job) ? record.type_of_job : DEFAULT_JOB_TYPE,
+    typeOfJob: record.type_of_job,
     status: record.status,
     createdAt: record.created_at,
     updatedAt: typeof record.updated_at === "string" ? record.updated_at : record.created_at,
@@ -339,9 +339,7 @@ export async function GET(
         ? Promise.resolve(null)
         : describeOrchestrator(ec2, job.orchestratorInstanceId),
       queryAgentItems(documents, config.stateTable, job.orchestratorInstanceId),
-      job.typeOfJob === "software_builder"
-        ? readJsonObject(s3, config.workspaceBucket, `jobs/${jobId}/orchestrator/telemetry/latest.json`)
-        : Promise.resolve(null),
+      readJsonObject(s3, config.workspaceBucket, `jobs/${jobId}/orchestrator/telemetry/latest.json`)
     ]);
     const orchestratorTelemetry = parseTelemetrySummary(orchestratorTelemetryRecord);
     const subagents = buildSubagents(agentItems);
@@ -371,12 +369,8 @@ export async function GET(
       progress: progress.progress,
       orchestratorEc2State: ec2State,
       orchestratorError,
-      orchestratorRuntimeSeconds: job.typeOfJob === "software_builder"
-        ? telemetryRuntimeSeconds(orchestratorTelemetry, jobIsFinished)
-        : integerValue(jobRecord.runtime_seconds),
-      orchestratorTotalTokens: job.typeOfJob === "software_builder"
-        ? orchestratorTelemetry?.usage.totalTokens ?? null
-        : integerValue(jobRecord.total_tokens),
+      orchestratorRuntimeSeconds: telemetryRuntimeSeconds(orchestratorTelemetry, jobIsFinished),
+      orchestratorTotalTokens: orchestratorTelemetry?.usage.totalTokens ?? null,
       // A job can finish a few seconds before EventBridge reconciles the final
       // subagent termination. Keep polling until those compact rows settle.
       isTerminal: progress.isTerminal && !subagents.some(

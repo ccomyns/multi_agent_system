@@ -22,7 +22,7 @@ function harness(agentOverrides = {}) {
     "@aws-sdk/lib-dynamodb": { DynamoDBDocumentClient: { from: () => new Client() }, GetCommand },
     "next/server": { NextResponse: { json: (body, init) => new Response(JSON.stringify(body), init) } },
     "@/lib/aws": { awsClientOptions: () => ({}) },
-    "@/lib/jobs": { DEFAULT_JOB_TYPE: "data_mining", isJobType: () => true, JOB_ID_PATTERN: /^job_/ },
+    "@/lib/jobs": { isJobType: (value) => value === "software_builder", JOB_ID_PATTERN: /^job_/ },
     "@/lib/telemetry-server": {
       controlPlaneEvent: () => null,
       mergeTelemetryEvents: () => [],

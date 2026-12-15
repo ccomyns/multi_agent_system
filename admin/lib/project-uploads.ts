@@ -13,11 +13,6 @@ export type CreateProjectResponse = {
   project: ProjectSummary;
 };
 
-export type ProjectUploadResponse = {
-  projectName: string;
-  uploadedCount: number;
-};
-
 function isProjectSummary(value: unknown): value is ProjectSummary {
   return (
     typeof value === "object" &&
@@ -66,19 +61,6 @@ export function isCreateProjectResponse(
     value !== null &&
     "project" in value &&
     isProjectSummary(value.project)
-  );
-}
-
-export function isProjectUploadResponse(value: unknown): value is ProjectUploadResponse {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "projectName" in value &&
-    typeof value.projectName === "string" &&
-    "uploadedCount" in value &&
-    typeof value.uploadedCount === "number" &&
-    Number.isInteger(value.uploadedCount) &&
-    value.uploadedCount >= 0
   );
 }
 

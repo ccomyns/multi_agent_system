@@ -47,15 +47,6 @@ resource "aws_iam_role_policy" "lambda" {
         Resource = "${aws_s3_bucket.audit.arn}/*"
       },
       {
-        Sid    = "ReadTerminalPanelProjection"
-        Effect = "Allow"
-        Action = "s3:GetObject"
-        Resource = [
-          "${aws_s3_bucket.agent_workspace.arn}/jobs/*/agents/*/status/*.json",
-          "${aws_s3_bucket.agent_workspace.arn}/jobs/*/agents/*/telemetry/latest.json"
-        ]
-      },
-      {
         Sid    = "LaunchAndTagInstances"
         Effect = "Allow"
         Action = [
@@ -64,12 +55,6 @@ resource "aws_iam_role_policy" "lambda" {
           "ec2:TerminateInstances"
         ]
         Resource = "*"
-      },
-      {
-        Sid      = "PassSubagentRole"
-        Effect   = "Allow"
-        Action   = "iam:PassRole"
-        Resource = aws_iam_role.subagent.arn
       }
     ]
   })
@@ -119,9 +104,6 @@ resource "aws_iam_role_policy" "subagent_terminator" {
           "s3:GetObjectVersion"
         ]
         Resource = [
-          "${aws_s3_bucket.agent_workspace.arn}/jobs/*/agents/*/termination/request.json",
-          "${aws_s3_bucket.agent_workspace.arn}/jobs/*/agents/*/status/*.json",
-          "${aws_s3_bucket.agent_workspace.arn}/jobs/*/agents/*/result/*.md",
           "${aws_s3_bucket.global_memory.arn}/*/sw-*/_runtime/termination/request.json",
           "${aws_s3_bucket.global_memory.arn}/*/sw-*/_runtime/status/*.json",
           "${aws_s3_bucket.global_memory.arn}/*/sw-*/_runtime/result/*.md"
@@ -404,200 +386,6 @@ resource "aws_iam_role_policy" "software_builder_project_workspace" {
   })
 }
 
-resource "aws_iam_role" "subagent" {
-  name = "${var.project_name}-subagent"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Principal = {
-        Service = "ec2.amazonaws.com"
-      }
-      Action = "sts:AssumeRole"
-    }]
-  })
-}
-
-resource "aws_iam_instance_profile" "subagent" {
-  name = "${var.project_name}-subagent"
-  role = aws_iam_role.subagent.name
-}
-
-resource "aws_iam_role_policy" "subagent" {
-  name = "workspace-and-memory"
-  role = aws_iam_role.subagent.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid    = "DenyPrivateJobInputs"
-        Effect = "Deny"
-        Action = [
-          "s3:AbortMultipartUpload",
-          "s3:GetObject",
-          "s3:PutObject"
-        ]
-        Resource = "${aws_s3_bucket.agent_workspace.arn}/jobs/*/input/*"
-      },
-      {
-        Sid      = "ListAgentWorkspace"
-        Effect   = "Allow"
-        Action   = "s3:ListBucket"
-        Resource = aws_s3_bucket.agent_workspace.arn
-        Condition = {
-          StringLike = {
-            "s3:prefix" = "jobs/*"
-          }
-        }
-      },
-      {
-        Sid    = "ReadWriteAgentWorkspace"
-        Effect = "Allow"
-        Action = [
-          "s3:GetObject",
-          "s3:PutObject"
-        ]
-        Resource = "${aws_s3_bucket.agent_workspace.arn}/jobs/*"
-      },
-      {
-        Sid      = "ReadDataMiningSubagentRuntime"
-        Effect   = "Allow"
-        Action   = "s3:GetObject"
-        Resource = "${aws_s3_bucket.agent_workspace.arn}/system/runtime/subagent-data-mining/*"
-      },
-      {
-        Sid      = "ListGlobalMemory"
-        Effect   = "Allow"
-        Action   = "s3:ListBucket"
-        Resource = aws_s3_bucket.global_memory.arn
-      },
-      {
-        Sid      = "ReadGlobalMemory"
-        Effect   = "Allow"
-        Action   = "s3:GetObject"
-        Resource = "${aws_s3_bucket.global_memory.arn}/*"
-      },
-      {
-        Sid      = "ReadCodexAuth"
-        Effect   = "Allow"
-        Action   = "ssm:GetParameter"
-        Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.codex_auth_ssm_parameter_name}"
-      }
-    ]
-  })
-}
-
-resource "aws_iam_role" "orchestrator" {
-  name = "${var.project_name}-orchestrator"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Principal = {
-        Service = "ec2.amazonaws.com"
-      }
-      Action = "sts:AssumeRole"
-    }]
-  })
-}
-
-resource "aws_iam_instance_profile" "orchestrator" {
-  name = "${var.project_name}-orchestrator"
-  role = aws_iam_role.orchestrator.name
-}
-
-resource "aws_iam_role_policy_attachment" "orchestrator_ssm" {
-  role       = aws_iam_role.orchestrator.name
-  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
-}
-
-resource "aws_iam_role_policy" "orchestrator" {
-  name = "invoke-subagent-manager-and-report"
-  role = aws_iam_role.orchestrator.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid    = "InvokeRuntimeBrokers"
-        Effect = "Allow"
-        Action = "lambda:InvokeFunction"
-        Resource = [
-          aws_lambda_function.subagent_manager.arn,
-          aws_lambda_function.github_token_broker.arn
-        ]
-      },
-      {
-        Sid    = "ReadAndFinishOwnJob"
-        Effect = "Allow"
-        Action = [
-          "dynamodb:DeleteItem",
-          "dynamodb:GetItem",
-          "dynamodb:TransactWriteItems",
-          "dynamodb:UpdateItem"
-        ]
-        Resource = aws_dynamodb_table.jobs.arn
-      },
-      {
-        Sid    = "ReadAndRefreshCodexAuth"
-        Effect = "Allow"
-        Action = [
-          "ssm:GetParameter",
-          "ssm:PutParameter"
-        ]
-        Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.codex_auth_ssm_parameter_name}"
-      },
-      {
-        Sid      = "ListAgentWorkspace"
-        Effect   = "Allow"
-        Action   = "s3:ListBucket"
-        Resource = aws_s3_bucket.agent_workspace.arn
-        Condition = {
-          StringLike = {
-            "s3:prefix" = "jobs/*"
-          }
-        }
-      },
-      {
-        Sid    = "ReadWriteAgentWorkspace"
-        Effect = "Allow"
-        Action = [
-          "s3:GetObject",
-          "s3:PutObject"
-        ]
-        Resource = "${aws_s3_bucket.agent_workspace.arn}/jobs/*"
-      },
-      {
-        Sid    = "ReadIsolatedOrchestratorRuntimes"
-        Effect = "Allow"
-        Action = "s3:GetObject"
-        Resource = [
-          "${aws_s3_bucket.agent_workspace.arn}/system/runtime/orchestrator-data-mining/*",
-          "${aws_s3_bucket.agent_workspace.arn}/system/runtime/software-builder/*"
-        ]
-      },
-      {
-        Sid      = "ListGlobalMemory"
-        Effect   = "Allow"
-        Action   = "s3:ListBucket"
-        Resource = aws_s3_bucket.global_memory.arn
-      },
-      {
-        Sid      = "ReadGlobalMemory"
-        Effect   = "Allow"
-        Action   = "s3:GetObject"
-        Resource = "${aws_s3_bucket.global_memory.arn}/*"
-      }
-    ]
-  })
-}
-
-// Software builders use a distinct base identity. It deliberately retains the
-// existing agent-workspace behavior but has no direct global-memory access;
-// project access arrives only through the assignment-validating broker.
 resource "aws_iam_role" "software_builder_orchestrator" {
   name = "${var.project_name}-software-builder-orchestrator"
 
@@ -628,7 +416,6 @@ resource "aws_iam_role_policy_attachment" "software_builder_orchestrator_ssm" {
 resource "aws_iam_role_policy" "runtime_database_secret_deny" {
   for_each = {
     software_builder = aws_iam_role.software_builder_orchestrator.id
-    data_mining      = aws_iam_role.orchestrator.id
     image_builder    = aws_iam_role.image_builder.id
   }
   name = "deny-direct-database-secrets"
@@ -779,12 +566,6 @@ resource "aws_iam_policy" "admin_server" {
         Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.postgresql_ssm_parameter_prefix}/*"
       },
       {
-        Sid      = "UploadPrivateJobInputs"
-        Effect   = "Allow"
-        Action   = "s3:PutObject"
-        Resource = "${aws_s3_bucket.agent_workspace.arn}/jobs/*/input/*"
-      },
-      {
         Sid    = "JobsTable"
         Effect = "Allow"
         Action = [
@@ -858,7 +639,6 @@ resource "aws_iam_policy" "admin_server" {
         Effect = "Allow"
         Action = "iam:PassRole"
         Resource = [
-          aws_iam_role.orchestrator.arn,
           aws_iam_role.software_builder_orchestrator.arn
         ]
 

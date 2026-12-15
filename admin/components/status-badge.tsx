@@ -1,19 +1,10 @@
-import type { ActiveRun, AgentStatus, OrchestratorInstance } from "@/lib/types";
-
-type Status =
-  | AgentStatus
-  | ActiveRun["status"]
-  | OrchestratorInstance["state"];
+import type { JobStatus as Status } from "@/lib/jobs";
 
 const labels: Record<Status, string> = {
   running: "Running",
-  provisioning: "Provisioning",
   completed: "Completed",
   failed: "Failed",
   initializing: "Initializing",
-  stopping: "Stopping",
-  stopped: "Stopped",
-  terminated: "Terminated",
 };
 
 export function StatusBadge({ status }: { status: Status }) {

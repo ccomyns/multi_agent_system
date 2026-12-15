@@ -6,7 +6,6 @@ import { NextResponse } from "next/server";
 import { awsClientOptions } from "@/lib/aws";
 import type { AgentTelemetryResponse } from "@/lib/agent-telemetry";
 import {
-  DEFAULT_JOB_TYPE,
   isJobType,
   JOB_ID_PATTERN,
   parsePublishedWebsite,
@@ -53,10 +52,10 @@ export async function GET(
       }),
     );
     const job = stored.Item;
-    if (!job || job.job_id !== jobId) {
+    if (!job || job.job_id !== jobId || !isJobType(job.type_of_job)) {
       return response({ error: "That job does not exist." }, { status: 404 });
     }
-    const jobType = isJobType(job.type_of_job) ? job.type_of_job : DEFAULT_JOB_TYPE;
+    const jobType = job.type_of_job;
 
     const telemetry = await readAgentTelemetry(
       s3,
@@ -65,7 +64,7 @@ export async function GET(
     );
     const terminal = job.status === "completed" || job.status === "failed";
     let runError: string | null = null;
-    if (jobType === "software_builder" && job.status === "failed") {
+    if (job.status === "failed") {
       const failureText = await readOptionalS3Text(
         s3, bucket, `jobs/${jobId}/orchestrator/status/failed.json`,
       );

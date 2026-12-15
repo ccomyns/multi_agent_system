@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 
 import { awsClientOptions } from "@/lib/aws";
 import type { AgentTelemetryResponse } from "@/lib/agent-telemetry";
-import { DEFAULT_JOB_TYPE, isJobType, JOB_ID_PATTERN } from "@/lib/jobs";
+import { isJobType, JOB_ID_PATTERN } from "@/lib/jobs";
 import {
   controlPlaneEvent,
   mergeTelemetryEvents,
@@ -15,7 +15,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const AGENT_ID_PATTERN = /^(?:agent-[0-9a-f]{24}|sw-[0-9a-f]{32})$/;
+const AGENT_ID_PATTERN = /^sw-[0-9a-f]{32}$/;
 
 function response(data: unknown, init?: ResponseInit) {
   const result = NextResponse.json(data, init);
@@ -46,7 +46,7 @@ export async function GET(
   }
   const jobsTable = process.env.JOBS_TABLE_NAME;
   const stateTable = process.env.STATE_TABLE_NAME;
-  let bucket = process.env.AGENT_WORKSPACE_BUCKET_NAME;
+  const bucket = process.env.GLOBAL_MEMORY_BUCKET_NAME;
   if (!jobsTable || !stateTable || !bucket) {
     return response({ error: "The admin server telemetry configuration is incomplete." }, { status: 503 });
   }
@@ -63,10 +63,10 @@ export async function GET(
       }),
     );
     const job = jobResult.Item;
-    if (!job || job.job_id !== jobId) {
+    if (!job || job.job_id !== jobId || !isJobType(job.type_of_job)) {
       return response({ error: "That job does not exist." }, { status: 404 });
     }
-    const jobType = isJobType(job.type_of_job) ? job.type_of_job : DEFAULT_JOB_TYPE;
+    const jobType = job.type_of_job;
     if (typeof job.orchestrator_instance_id !== "string") {
       return response({ error: "That job has no orchestrator instance." }, { status: 404 });
     }
@@ -80,16 +80,11 @@ export async function GET(
     if (!agent || agent.job_id !== jobId || agent.agent_id !== agentId) {
       return response({ error: "That subagent does not exist for this job." }, { status: 404 });
     }
-    let prefix = `jobs/${jobId}/agents/${agentId}`;
-    let outputUri: string | undefined;
-    if (jobType === "software_builder") {
-      if (!process.env.GLOBAL_MEMORY_BUCKET_NAME || agent.output_bucket !== process.env.GLOBAL_MEMORY_BUCKET_NAME || typeof agent.output_prefix !== "string") {
-        return response({ error: "Invalid software agent storage assignment." }, { status: 503 });
-      }
-      bucket = process.env.GLOBAL_MEMORY_BUCKET_NAME;
-      prefix = `${agent.output_prefix}_runtime`;
-      outputUri = `s3://${bucket}/${agent.output_prefix}`;
+    if (agent.output_bucket !== bucket || typeof agent.output_prefix !== "string") {
+      return response({ error: "Invalid software agent storage assignment." }, { status: 503 });
     }
+    const prefix = `${agent.output_prefix}_runtime`;
+    const outputUri = `s3://${bucket}/${agent.output_prefix}`;
     const [inputText, completedStatus, failedStatus, telemetry] = await Promise.all([
       readOptionalS3Text(s3, bucket, `${prefix}/input.json`),
       readOptionalS3Text(s3, bucket, `${prefix}/status/completed.json`),
@@ -104,9 +99,6 @@ export async function GET(
         : null;
     } catch {
       input = null;
-    }
-    if (!agent && !input) {
-      return response({ error: "That subagent does not exist for this job." }, { status: 404 });
     }
     const state = typeof agent?.state === "string" ? agent.state : "UNKNOWN";
     const status = failedStatus
