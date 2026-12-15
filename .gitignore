@@ -68,6 +68,7 @@ infra/data-mining-orchestrator-runtime.zip
 infra/software-builder-runtime.zip
 infra/subagent-runtime.zip
 infra/software-subagent-runtime.zip
+infra/*.zip
 
 # General local output
 *.log
