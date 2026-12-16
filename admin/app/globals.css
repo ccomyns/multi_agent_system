@@ -308,14 +308,6 @@ h1 {
   margin: 0 auto 24px;
 }
 
-.slide-canvas-heading .eyebrow {
-  margin-bottom: 6px;
-}
-
-.slide-canvas-heading h1 {
-  font-size: 25px;
-}
-
 .slide-count {
   flex: 0 0 auto;
   padding: 6px 10px;
@@ -381,12 +373,10 @@ h1 {
 }
 
 .slide-brief-field {
+  gap: 8px;
+  margin-bottom: 20px;
   display: grid;
   margin-top: 22px;
-}
-
-.slide-brief-field-only {
-  margin-top: 0;
 }
 
 .slide-brief-field textarea {
@@ -3036,7 +3026,8 @@ tbody tr:hover {
   }
 
   .slide-builder-main {
-    grid-template-columns: 1fr;
+    display: block;
+    overflow-y: auto;
   }
 
   .slide-canvas {
@@ -3049,6 +3040,8 @@ tbody tr:hover {
     grid-template-columns: 18px minmax(0, 1fr);
     gap: 8px;
   }
+
+  .slide-brief-field textarea { min-height: 140px; }
 
   .slide-brief-panel {
     padding: 24px 20px 28px;

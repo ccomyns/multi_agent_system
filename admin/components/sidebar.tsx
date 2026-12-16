@@ -8,7 +8,10 @@ import { useRef, useState } from "react";
 const sections = [
   {
     href: "/software", label: "Agents", Icon: Bot,
-    modules: [{ href: "/software", label: "Software Builder" }],
+    modules: [
+      { href: "/software", label: "Software Builder" },
+      { href: "/slides", label: "Slide Builder" },
+    ],
   },
   {
     href: "/data", label: "Data", Icon: Database,

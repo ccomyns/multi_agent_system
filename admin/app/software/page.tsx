@@ -1,11 +1,12 @@
 "use client";
 
-import { ArrowUpRight, Globe2, History, Plus, Search } from "lucide-react";
+import { ArrowUpRight, Globe2, History } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Website } from "@/lib/website-library";
-import styles from "./library.module.css";
+import { LibraryHeader } from "@/components/library-header";
+import styles from "@/components/library.module.css";
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
 
@@ -87,18 +88,8 @@ export default function WebsiteLibrary() {
     <div className="app-shell app-layout">
       <main className={styles.main}>
         <div className={styles.content}>
-          <header className={styles.header}>
-            <div className={styles.heading}>
-              <h1>Website library</h1>
-              <p aria-live="polite">{filtered && `${filtered.length} ${filtered.length === 1 ? "website" : "websites"}`}</p>
-            </div>
-            <label className={styles.search}>
-              <Search size={16} aria-hidden />
-              <input type="search" placeholder="Search websites" aria-label="Search websites"
-                value={query} onChange={event => setQuery(event.target.value)} />
-            </label>
-            <Link href="/software/new" className={styles.create}><Plus size={17} aria-hidden />New project</Link>
-          </header>
+          <LibraryHeader title="Website library" item="website" count={filtered?.length}
+            query={query} onSearch={setQuery} href="/software/new" action="New project" />
           {error && <p role="alert" className={styles.error}>Couldn’t refresh the library. <button onClick={() => setRetry(retry + 1)}>Retry</button></p>}
           <div className={styles.grid} aria-busy={!sites && !error}>
             {!sites && !error && Array.from({ length: 6 }, (_, i) => <div key={i} className={styles.skeleton} />)}
