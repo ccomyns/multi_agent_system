@@ -4,7 +4,6 @@ import { ArrowUpRight, Globe2, History, Plus, Search } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Sidebar } from "@/components/sidebar";
 import type { Website } from "@/lib/website-library";
 import styles from "./library.module.css";
 
@@ -85,22 +84,21 @@ export default function WebsiteLibrary() {
   const search = query.trim().toLowerCase();
   const filtered = sites?.filter(site => (site.title + " " + site.url).toLowerCase().includes(search));
   return (
-    <div className={`app-shell app-layout ${styles.shell}`}>
-      <Sidebar />
+    <div className="app-shell app-layout">
       <main className={styles.main}>
         <div className={styles.content}>
           <header className={styles.header}>
-            <h1>Website library</h1>
-            <Link href="/software/new" className={styles.create}><Plus size={17} aria-hidden />New project</Link>
-          </header>
-          <div className={styles.toolbar}>
-            <div aria-live="polite">{filtered && `${filtered.length} ${filtered.length === 1 ? "website" : "websites"}`}</div>
+            <div className={styles.heading}>
+              <h1>Website library</h1>
+              <p aria-live="polite">{filtered && `${filtered.length} ${filtered.length === 1 ? "website" : "websites"}`}</p>
+            </div>
             <label className={styles.search}>
               <Search size={16} aria-hidden />
               <input type="search" placeholder="Search websites" aria-label="Search websites"
                 value={query} onChange={event => setQuery(event.target.value)} />
             </label>
-          </div>
+            <Link href="/software/new" className={styles.create}><Plus size={17} aria-hidden />New project</Link>
+          </header>
           {error && <p role="alert" className={styles.error}>Couldn’t refresh the library. <button onClick={() => setRetry(retry + 1)}>Retry</button></p>}
           <div className={styles.grid} aria-busy={!sites && !error}>
             {!sites && !error && Array.from({ length: 6 }, (_, i) => <div key={i} className={styles.skeleton} />)}

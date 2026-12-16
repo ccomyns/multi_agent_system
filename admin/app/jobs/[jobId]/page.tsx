@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import { JOB_ID_PATTERN } from "@/lib/jobs";
 import { JobMonitor } from "@/components/job-monitor";
-import { Sidebar } from "@/components/sidebar";
 
 export default async function JobPage({
   params,
@@ -13,7 +12,6 @@ export default async function JobPage({
 
   return (
     <div className="app-shell app-layout">
-      <Sidebar />
 
       <div className="app-body">
         <main className="job-monitor-main">

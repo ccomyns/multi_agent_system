@@ -11,7 +11,6 @@ import {
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Sidebar } from "@/components/sidebar";
 import { SoftwarePromptEditors } from "@/components/software-prompt-editors";
 import type { SoftwarePrompts } from "@/lib/software-prompts";
 import { DatabaseControls, type DatabaseSelection } from "@/components/database-controls";
@@ -480,7 +479,6 @@ export default function SoftwareBuilderPage() {
 
   return (
     <div className="app-shell app-layout">
-      <Sidebar />
 
       <div className="app-body">
         <main className="software-builder-main">

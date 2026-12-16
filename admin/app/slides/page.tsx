@@ -1,11 +1,8 @@
-import { Sidebar } from "@/components/sidebar";
-
 const SLIDES = [1, 2] as const;
 
 export default function SlideDeckBuilderPage() {
   return (
     <div className="app-shell app-layout">
-      <Sidebar />
 
       <div className="app-body slide-builder-shell">
         <main className="slide-builder-main">

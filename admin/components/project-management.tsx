@@ -3,7 +3,6 @@
 import { ArrowLeft, ArrowRight, Database, Folder, RefreshCw, Search, Table2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Sidebar } from "@/components/sidebar";
 import { DatabaseTable } from "@/components/database-table";
 import type { DatabaseSummary, DatabaseTableSummary, DatabaseTablePage } from "@/lib/database-types";
 
@@ -38,7 +37,7 @@ export function LoadState({ error, retry, label }: { error?: string; retry: () =
 }
 
 export function ProjectFrame({ children }: { children: React.ReactNode }) {
-  return <div className="app-shell app-layout"><Sidebar /><div className="app-body"><main className="project-main">{children}</main></div></div>;
+  return <div className="app-shell app-layout"><div className="app-body"><main className="project-main">{children}</main></div></div>;
 }
 
 export function ProjectManagement({ initialTab = "databases" }: { initialTab?: "databases" | "storage" }) {
