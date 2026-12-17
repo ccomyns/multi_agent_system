@@ -4,12 +4,17 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { type Deck, saveDeck, templates, useDecks } from "../decks";
+import { Composer } from "../composer";
 import styles from "../slides.module.css";
 
 export default function SlideDeckBuilderPage() {
   const { id } = useParams<{ id: string }>();
   const theme = useSearchParams().get("template");
   const decks = useDecks();
+  const [draft, setDraft] = useState<Deck>();
+  if (id === "new" && !theme) {
+    return draft ? <Editor initial={draft} /> : <Composer onStart={setDraft} />;
+  }
   const template = templates.find(item => item.id === theme) ?? templates[0];
   if (decks === undefined) return null;
   const deck = id === "new" ? {
@@ -41,14 +46,14 @@ function Editor({ initial }: { initial: Deck }) {
         <main className="slide-builder-main">
           <section className="slide-canvas" aria-label="Presentation canvas">
             <div className="slide-canvas-heading">
-              <Link href="/slides">← Slide library</Link>
-              <span className="slide-count">{deck.slides.length} slides</span>
+              <Link className="slide-pill" href="/slides">← Slide Library</Link>
+              <span className="slide-pill">{deck.slides.length} slides</span>
             </div>
             <div className="slide-stack">
               {deck.slides.map((text, i) => (
                 <div className="slide-row" key={i}>
                   <span className="slide-number">{i + 1}</span>
-                  <div className={`presentation-slide ${styles.cover} ${styles[deck.theme]}`}>
+                  <div className={`presentation-slide ${styles.cover} ${styles[deck.theme]} ${deck.theme === "orbit" && i > 0 ? styles.paper : ""}`}>
                     <textarea aria-label={`Slide ${i + 1}`} placeholder="Add slide text" value={text}
                       onChange={event => setDeck({ ...deck, slides: deck.slides.map((s, n) => n === i ? event.target.value : s) })} />
                   </div>
@@ -57,6 +62,7 @@ function Editor({ initial }: { initial: Deck }) {
             </div>
           </section>
           <aside className="slide-brief-panel" aria-label="Slide deck brief">
+            {deck.mode && <strong>{deck.mode}</strong>}
             <label className={styles.title}>Deck title
               <input placeholder="Untitled deck" value={deck.title} maxLength={120}
                 onChange={event => setDeck({ ...deck, title: event.target.value })} />

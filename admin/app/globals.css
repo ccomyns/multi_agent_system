@@ -1,4 +1,5 @@
 :root {
+  --rail-background: #10263e;
   --workspace-height: 100dvh;
   --background: #f4f7fb;
   --surface: #ffffff;
@@ -89,7 +90,7 @@ p {
   gap: clamp(16px, 7vh, 62px);
   overflow-y: auto;
   color: #e4edf6;
-  background: #10263e;
+  background: var(--rail-background);
 }
 
 .section-rail nav {
@@ -302,21 +303,29 @@ h1 {
 .slide-canvas-heading {
   display: flex;
   width: min(100%, 1060px);
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 8px;
+  flex-wrap: wrap;
   margin: 0 auto 24px;
 }
 
-.slide-count {
+.slide-pill {
   flex: 0 0 auto;
-  padding: 6px 10px;
-  color: #60738b;
+  padding: 8px 14px;
+  color: var(--rail-background);
   background: rgb(255 255 255 / 75%);
   border: 1px solid #d1dae5;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 700;
+  text-decoration: none;
+}
+
+a.slide-pill:hover {
+  background: white;
+  border-color: #a6b8cd;
 }
 
 .slide-stack {
@@ -334,12 +343,15 @@ h1 {
 }
 
 .slide-number {
-  padding-top: 7px;
-  color: #68798d;
-  font-size: 11px;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 7px;
+  background: var(--rail-background);
+  color: white;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
-  text-align: right;
 }
 
 .presentation-slide {
@@ -3037,7 +3049,7 @@ tbody tr:hover {
   }
 
   .slide-row {
-    grid-template-columns: 18px minmax(0, 1fr);
+    grid-template-columns: 22px minmax(0, 1fr);
     gap: 8px;
   }
 

@@ -10,6 +10,7 @@ export type Deck = {
   id: string;
   title: string;
   brief: string;
+  mode?: "Engineering";
   slides: string[];
   theme: string;
   updatedAt: string;
@@ -36,7 +37,8 @@ function parse(raw: string): Deck[] {
     deck && typeof deck.id === "string" && typeof deck.title === "string" &&
     typeof deck.brief === "string" && Array.isArray(deck.slides) &&
     deck.slides.every((slide: unknown) => typeof slide === "string") &&
-    templates.some(template => template.id === deck.theme) && Number.isFinite(Date.parse(deck.updatedAt))
+    (deck.mode === undefined || deck.mode === "Engineering") &&
+    (deck.theme === "orbit" || templates.some(template => template.id === deck.theme)) && Number.isFinite(Date.parse(deck.updatedAt))
   )) throw new Error("Invalid slide library");
   return decks;
 }
