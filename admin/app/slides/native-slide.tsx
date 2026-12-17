@@ -1,14 +1,15 @@
 import type { CSSProperties } from "react";
-import { layouts, type Layout, type Theme } from "./themes";
+import { layouts, type Layout, type Theme } from "./schema";
 import styles from "./native-slide.module.css";
 
 type SlideProps = {
   theme: Theme;
   slide: Layout;
+  assetBase?: string;
   onChange?: (next: Layout) => void;
 };
 
-export function NativeSlide({ theme, slide, onChange }: SlideProps) {
+export function NativeSlide({ theme, slide, onChange, assetBase }: SlideProps) {
   const palette = { "--ink": theme.ink, "--paper": theme.paper, "--accent": theme.accent } as CSSProperties;
 
   function field(label: string, value: string, update: (text: string) => Layout, className: string) {
@@ -33,7 +34,11 @@ export function NativeSlide({ theme, slide, onChange }: SlideProps) {
         field("Section heading", slide.title, title => ({ ...slide, title }), styles.panel)}
       {slide.type === "content" && <>
         {field("Content heading", slide.title, title => ({ ...slide, title }), styles.panel)}
-        {field("Visual placeholder", slide.visual, visual => ({ ...slide, visual }), styles.visual)}
+        {slide.asset && assetBase ?
+          // Both the stand-alone renderer and the editor use the same PNG resource.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className={styles.diagram} alt={slide.visual} src={assetBase + slide.asset} /> :
+          field("Visual placeholder", slide.visual, visual => ({ ...slide, visual }), styles.visual)}
         {field("Bullet points", slide.bullets, bullets => ({ ...slide, bullets }), styles.bullets)}
       </>}
     </span>

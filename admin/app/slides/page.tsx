@@ -1,7 +1,9 @@
 "use client";
 
+import { GeneratedLibrary } from "./generated-library";
 import { NativeSlide } from "./native-slide";
 import { LayoutTemplate, Plus } from "lucide-react";
+import { useState } from "react";
 import Link from "next/link";
 import { LibraryHeader } from "@/components/library-header";
 import styles from "@/components/library.module.css";
@@ -12,15 +14,17 @@ const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "nume
 
 export default function SlideLibrary() {
   const decks = useDecks();
+  const [cloudCount, setCloudCount] = useState(0);
   return (
     <div className="app-shell app-layout">
       <main className={styles.main}>
         <div className={styles.content}>
-          <LibraryHeader title="Slide Library" item="deck" count={decks?.length}
+          <LibraryHeader title="Slide Library" item="deck" count={(decks?.length ?? 0) + cloudCount}
             templates={<Link className={styles.create} href="/slides/templates">
               <LayoutTemplate size={17} aria-hidden />Templates
             </Link>}
             href="/slides/new" action="New Deck" />
+          <GeneratedLibrary onCount={setCloudCount} />
           <section aria-labelledby="starters">
             <h2 className={slide.label} id="starters">Start a deck</h2>
             <div className={styles.grid}>

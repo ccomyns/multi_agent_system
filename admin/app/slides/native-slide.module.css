@@ -82,3 +82,12 @@
 }
 .content .visual { left: 5%; width: 39%; text-align: center; }
 .content .bullets { left: 48%; width: 47%; align-content: start; }
+.slide .diagram {
+  position: absolute;
+  left: 5%;
+  top: 29%;
+  width: 39%;
+  height: 57%;
+  object-fit: contain;
+  background: white;
+}

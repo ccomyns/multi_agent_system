@@ -5,20 +5,27 @@ import { type Deck, saveDeck } from "./decks";
 import { NativeSlide } from "./native-slide";
 import styles from "./slides.module.css";
 
-export function Editor({ initial, templateView = false }: { initial: Deck; templateView?: boolean }) {
+export function Editor({ initial, templateView = false, cloud = false }: { initial: Deck; templateView?: boolean; cloud?: boolean }) {
   const router = useRouter();
   const [deck, setDeck] = useState(initial);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   function updateSlide(index: number, slide: Deck["slides"][number]) {
     setDeck({ ...deck, slides: deck.slides.map((item, i) => index === i ? slide : item) });
   }
-  function save() {
+  async function save() {
+    setSaving(true);
     try {
-      saveDeck({ ...deck, id: deck.id || crypto.randomUUID(), title: deck.title.trim() || "Untitled deck",
+      if (cloud) {
+        const response = await fetch("/api/slides/" + deck.id, { method: "PUT",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(deck) });
+        if (!response.ok) throw Error((await response.json()).error || "Save failed.");
+      } else saveDeck({ ...deck, id: deck.id || crypto.randomUUID(), title: deck.title.trim() || "Untitled deck",
         updatedAt: new Date().toISOString() });
       router.push("/slides");
-    } catch {
-      setError(true);
+    } catch (error) {
+      setSaving(false);
+      setError(error instanceof Error ? error.message : "Save failed.");
     }
   }
 
@@ -43,7 +50,7 @@ export function Editor({ initial, templateView = false }: { initial: Deck; templ
                         onChange={event => updateSlide(i, event.target.value)} />
                     </div>
                   ) : deck.design && (
-                    <NativeSlide theme={deck.design} slide={text} onChange={next => updateSlide(i, next)} />
+                    <NativeSlide theme={deck.design} slide={text} assetBase={cloud ? "/api/slides/" + deck.id + "/assets/" : undefined} onChange={next => updateSlide(i, next)} />
                   )}
                 </div>
               ))}
@@ -59,9 +66,9 @@ export function Editor({ initial, templateView = false }: { initial: Deck; templ
               <textarea value={deck.brief} onChange={event => setDeck({ ...deck, brief: event.target.value })}
                 placeholder="Describe the audience, objective, key message, visual style, and any must-have slides…" />
             </label>
-            <button className="primary-button" onClick={save}>{templateView ? "Save as draft" : "Save draft"}</button>
-            <p className={styles.note}>Drafts are saved in this browser only.</p>
-            {error && <p role="alert">Couldn’t save the draft. Check browser storage and try again.</p>}
+            <button className="primary-button" disabled={saving} onClick={save}>{cloud ? "Save changes" : templateView ? "Save as draft" : "Save draft"}</button>
+            <p className={styles.note}>{cloud ? "Changes are saved as a new cloud version." : "Drafts are saved in this browser only."}</p>
+            {error && <p role="alert">{error}</p>}
           </aside>
         </main>
       </div>

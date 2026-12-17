@@ -142,3 +142,11 @@
   .page .send { width: 32px; height: 32px; }
   .box textarea { font-size: 16px; }
 }
+.launchNote, .reference {
+  margin: 12px 8px;
+  font-size: 13px;
+  color: #536074;
+}
+.launchNote { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.launchNote button { border: none; background: transparent; text-decoration: underline; }
+.launchNote button:disabled { opacity: .6; cursor: default; }

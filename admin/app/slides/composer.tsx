@@ -1,11 +1,12 @@
 import { ArrowLeft, ArrowUp, Check, ChevronDown, SlidersHorizontal, X } from "lucide-react";
 
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import type { Deck } from "./decks";
 import { Preview } from "./native-slide";
 import { TemplatePicker } from "./template-picker";
-import { layouts, type Theme } from "./themes";
+import { layouts, orbit, type Theme } from "./themes";
 import styles from "./composer.module.css";
 
 export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
@@ -13,6 +14,27 @@ export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
   const [mode, setMode] = useState<Deck["mode"]>();
   const [theme, setTheme] = useState<Theme>();
   const modes = useRef<HTMLDetailsElement>(null);
+
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function launch() {
+    if (!prompt.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/slides/jobs", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: prompt.trim(), design: theme ?? orbit, mode }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || "Couldn’t start the job.");
+      router.push("/slides/generated/" + result.id);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Slide Builder unavailable.");
+      setBusy(false);
+    }
+  }
 
   function start() {
     const brief = prompt.trim();
@@ -29,15 +51,9 @@ export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
       <Link href="/slides" className={styles.back}><ArrowLeft size={16} /> Slide Library</Link>
       <div className={styles.center}>
         <h1>What would you like to present?</h1>
-        <form className={styles.box} onSubmit={event => { event.preventDefault(); start(); }}>
+        <form className={styles.box} onSubmit={event => { event.preventDefault(); void launch(); }}>
           <textarea aria-label="Deck prompt" placeholder="Describe your presentation, audience, and key points…"
-            rows={4} value={prompt} onChange={event => setPrompt(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                start();
-              }
-            }} />
+            rows={4} maxLength={16000} disabled={busy} value={prompt} onChange={event => setPrompt(event.target.value)} />
           <div className={styles.toolbar}>
             <details ref={modes} className={styles.modes}
               onBlur={event => {
@@ -61,11 +77,17 @@ export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
               }}>Engineering {mode && <Check size={16} />}</button>
             </details>
             <TemplatePicker className={styles.control} selected={theme} onSelect={setTheme} />
-            <button className={styles.send} disabled={!prompt.trim()} aria-label="Open draft editor" title="Open draft editor">
+            <button className={styles.send} disabled={busy || !prompt.trim()} aria-label="Generate deck on EC2" title="Generate deck on EC2">
               <ArrowUp size={21} />
             </button>
           </div>
         </form>
+        <div className={styles.launchNote}>
+          <span>{busy ? "Starting Slide Builder…" : "Send starts a billable EC2 job · " + (theme ?? orbit).name}</span>
+          <button type="button" disabled={!prompt.trim() || busy} onClick={start}>Open local draft</button>
+        </div>
+        {mode && <p className={styles.reference}>Engineering uses two diagram references for SVG layout and styling.</p>}
+        {error && <p role="alert">{error}</p>}
         {theme && <section className={styles.row} aria-label="Selected theme">
           <div className={styles.heading}>
             <strong>{theme.name}</strong>

@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+trap 'shutdown -h now' EXIT
+shutdown -h +$(( ${minutes} + 10 ))
+export AWS_DEFAULT_REGION="${region}"
+export JOBS_TABLE="${jobs}"
+export DECK_BUCKET="${bucket}"
+export DECK_TABLE="${table}"
+export AUTH_KEY="${auth}"
+export RUNTIME_HASH="${hash}"
+export TIME_LIMIT="$((${minutes} * 60))"
+export MODEL="${model}"
+token=$(curl -fsS --retry 3 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 120' http://169.254.169.254/latest/api/token)
+metadata() { curl -fsS --retry 3 -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/meta-data/$1"; }
+JOB_ID=$(metadata tags/instance/JobId)
+INSTANCE_ID=$(metadata instance-id)
+export JOB_ID INSTANCE_ID
+test "$(metadata tags/instance/TypeOfJob)" = slide_builder
+install -d /opt/slides
+cd /opt/slides
+PY=/opt/multi-agent/venv/bin/python
+"$PY" - <<'PYTHON'
+import boto3, hashlib, io, os, zipfile, base64, pathlib
+data = boto3.client("s3").get_object(Bucket="${workspace}", Key="${key}")["Body"].read()
+if hashlib.sha256(data).hexdigest() != os.environ["RUNTIME_HASH"]:
+    raise ValueError("Bad runtime digest")
+zipfile.ZipFile(io.BytesIO(data)).extractall()
+for path in pathlib.Path.cwd().glob("reference-*.b64"):
+    path.with_suffix(".png").write_bytes(base64.b64decode(path.read_text()))
+PYTHON
+if ! timeout 300 npm ci --no-audit --no-fund --ignore-scripts; then
+  "$PY" -c 'from runner import Run; Run().finish(reason="Slide renderer installation failed.")'
+  exit 1
+fi
+"$PY" /opt/slides/runner.py
