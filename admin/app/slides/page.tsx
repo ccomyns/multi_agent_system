@@ -1,6 +1,7 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { NativeSlide } from "./native-slide";
+import { LayoutTemplate, Plus } from "lucide-react";
 import Link from "next/link";
 import { LibraryHeader } from "@/components/library-header";
 import styles from "@/components/library.module.css";
@@ -16,7 +17,10 @@ export default function SlideLibrary() {
       <main className={styles.main}>
         <div className={styles.content}>
           <LibraryHeader title="Slide Library" item="deck" count={decks?.length}
-            templates={templates} href="/slides/new" action="New Deck" />
+            templates={<Link className={styles.create} href="/slides/templates">
+              <LayoutTemplate size={17} aria-hidden />Templates
+            </Link>}
+            href="/slides/new" action="New Deck" />
           <section aria-labelledby="starters">
             <h2 className={slide.label} id="starters">Start a deck</h2>
             <div className={styles.grid}>
@@ -41,9 +45,11 @@ export default function SlideLibrary() {
               {decks?.map(deck => (
                 <article className={styles.card} key={deck.id}>
                   <Link className={styles.site} href={`/slides/${deck.id}`}>
+                    {typeof deck.slides[0] !== "string" && deck.design ?
+                      <NativeSlide theme={deck.design} slide={deck.slides[0]} /> :
                     <div className={`${slide.cover} ${slide[deck.theme]}`} aria-hidden="true">
-                      <strong>{deck.slides[0] || deck.title}</strong>
-                    </div>
+                      <strong>{typeof deck.slides[0] === "string" && deck.slides[0] || deck.title}</strong>
+                    </div>}
                     <h3 title={deck.title}>{deck.title}</h3>
                     <p>Updated <time dateTime={deck.updatedAt}>{dateFormat.format(new Date(deck.updatedAt))}</time></p>
                   </Link>

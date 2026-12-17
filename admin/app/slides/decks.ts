@@ -1,5 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 
+import { isLayout, isTheme, type Layout, type Theme } from "./themes";
+
 export const templates = [
   { id: "blank", title: "Blank deck", slides: ["", ""] },
   { id: "pitch", title: "Pitch deck", slides: ["The opportunity", "Our solution", "Market size", "Business model", "Next steps"] },
@@ -11,7 +13,8 @@ export type Deck = {
   title: string;
   brief: string;
   mode?: "Engineering";
-  slides: string[];
+  slides: (string | Layout)[];
+  design?: Theme;
   theme: string;
   updatedAt: string;
 };
@@ -36,7 +39,9 @@ function parse(raw: string): Deck[] {
   if (!Array.isArray(decks) || !decks.every(deck =>
     deck && typeof deck.id === "string" && typeof deck.title === "string" &&
     typeof deck.brief === "string" && Array.isArray(deck.slides) &&
-    deck.slides.every((slide: unknown) => typeof slide === "string") &&
+    deck.slides.length > 0 &&
+    (deck.design ? isTheme(deck.design) && deck.slides.every(isLayout)
+      : deck.slides.every((slide: unknown) => typeof slide === "string")) &&
     (deck.mode === undefined || deck.mode === "Engineering") &&
     (deck.theme === "orbit" || templates.some(template => template.id === deck.theme)) && Number.isFinite(Date.parse(deck.updatedAt))
   )) throw new Error("Invalid slide library");

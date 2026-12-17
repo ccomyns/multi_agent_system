@@ -56,17 +56,15 @@
 .title { display: grid; gap: 8px; }
 .title input { min-width: 0; padding: 12px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; }
 .note { color: var(--text-muted); font-size: 12px; margin-top: 10px; }
-.orbit {
-  background: radial-gradient(circle at 67% 27%, #ff601c 0 .8%, transparent 1%),
-    repeating-radial-gradient(circle at 74% 50%, transparent 0 6.2cqw, #272b32 6.3cqw 6.5cqw, transparent 6.6cqw) right center / 52% 100% no-repeat,
-    #0e1116;
-  color: white;
+.rows { display: grid; gap: 20px; }
+.template { padding: clamp(12px, 1.6vw, 24px); }
+.template h2 { font-size: 17px; color: var(--text-strong); }
+.rows .add {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 112px;
+  border: 2px dashed var(--border-strong);
+  font-weight: 600;
 }
-.orbit strong, .orbit textarea { font-size: 5.4cqw; }
-.paper {
-  background: #f1eee8;
-  border: 1px solid #16191e;
-  box-shadow: inset 0 0 0 2cqw white, inset 0 0 0 2.3cqw #16191e;
-  color: #101318;
-}
-.paper textarea { width: 84%; text-align: center; font-size: 4cqw; }

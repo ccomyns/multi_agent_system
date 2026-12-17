@@ -1,32 +1,17 @@
-import { ArrowLeft, ArrowUp, Check, ChevronDown, LayoutTemplate, SlidersHorizontal, X } from "lucide-react";
-import Image from "next/image";
+import { ArrowLeft, ArrowUp, Check, ChevronDown, SlidersHorizontal, X } from "lucide-react";
+
 import Link from "next/link";
 import { useRef, useState } from "react";
 import type { Deck } from "./decks";
-import title from "./orbit/title.png";
-import section from "./orbit/section.png";
-import content from "./orbit/content.png";
+import { Preview } from "./native-slide";
+import { TemplatePicker } from "./template-picker";
+import { layouts, type Theme } from "./themes";
 import styles from "./composer.module.css";
-
-const themes = [
-  { id: "orbit", name: "Orbit", title, section, content },
-];
-
-function Preview({ theme }: { theme: typeof themes[number] }) {
-  return (
-    <span className={styles.previews}>
-      <Image src={theme.title} alt="Title slide" unoptimized />
-      <Image src={theme.section} alt="Section transition slide" unoptimized />
-      <Image src={theme.content} alt="Content slide" unoptimized />
-    </span>
-  );
-}
 
 export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
   const [prompt, setPrompt] = useState("");
   const [mode, setMode] = useState<Deck["mode"]>();
-  const [theme, setTheme] = useState<typeof themes[number]>();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [theme, setTheme] = useState<Theme>();
   const modes = useRef<HTMLDetailsElement>(null);
 
   function start() {
@@ -34,8 +19,8 @@ export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
     if (!brief) return;
     const title = brief.split("\n")[0].slice(0, 120);
     onStart({
-      id: "", title, brief, mode, theme: theme?.id ?? "blank",
-      slides: theme ? [title, "", ""] : [title, ""], updatedAt: "",
+      id: "", title, brief, mode, theme: theme ? "orbit" : "blank", design: theme,
+      slides: theme ? layouts(theme, title) : [title, ""], updatedAt: "",
     });
   }
 
@@ -75,10 +60,7 @@ export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
                 }
               }}>Engineering {mode && <Check size={16} />}</button>
             </details>
-            <button type="button" className={styles.control} aria-haspopup="dialog"
-              onClick={() => dialog.current?.showModal()}>
-              <LayoutTemplate size={16} />Templates
-            </button>
+            <TemplatePicker className={styles.control} selected={theme} onSelect={setTheme} />
             <button className={styles.send} disabled={!prompt.trim()} aria-label="Open draft editor" title="Open draft editor">
               <ArrowUp size={21} />
             </button>
@@ -92,19 +74,6 @@ export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
           <Preview theme={theme} />
         </section>}
       </div>
-      <dialog className={styles.dialog} ref={dialog} aria-labelledby="templates-heading">
-        <div className={styles.heading}>
-          <h2 id="templates-heading">Templates</h2>
-          <button aria-label="Close templates" onClick={() => dialog.current?.close()}><X size={20} /></button>
-        </div>
-        {themes.map(option => (
-          <button key={option.id} className={styles.row} aria-pressed={theme === option}
-            onClick={() => { setTheme(option); dialog.current?.close(); }}>
-            <span className={styles.heading}><strong>{option.name}</strong>{theme === option && <Check size={18} />}</span>
-            <Preview theme={option} />
-          </button>
-        ))}
-      </dialog>
     </main>
   );
 }

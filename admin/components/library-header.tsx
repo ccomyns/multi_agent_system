@@ -1,13 +1,13 @@
 import { LayoutTemplate, Plus, X } from "lucide-react";
 import Link from "next/link";
-import { useRef } from "react";
+import { isValidElement, type ReactElement, useRef } from "react";
 import styles from "./library.module.css";
 
 type LibraryHeaderProps = {
   title: string;
   item: string;
   count?: number;
-  templates: readonly { id: string; title: string }[];
+  templates: ReactElement | readonly { id: string; title: string }[];
   href: string;
   action: string;
 };
@@ -21,12 +21,12 @@ export function LibraryHeader({ title, item, count, templates, href, action }: L
         <p aria-live="polite">{count !== undefined && `${count} ${item}${count === 1 ? "" : "s"}`}</p>
       </div>
       <div className={styles.actions}>
-        <button type="button" className={styles.create} aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
+        {isValidElement(templates) ? templates : <button type="button" className={styles.create} aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
           <LayoutTemplate size={17} aria-hidden />Templates
-        </button>
+        </button>}
         <Link href={href} className={styles.create}><Plus size={17} aria-hidden />{action}</Link>
       </div>
-      <dialog ref={picker} className={styles.picker} aria-labelledby="template-title">
+      {!isValidElement(templates) && <dialog ref={picker} className={styles.picker} aria-labelledby="template-title">
         <button type="button" aria-label="Close templates" onClick={() => picker.current?.close()}>
           <X size={18} aria-hidden />
         </button>
@@ -36,7 +36,7 @@ export function LibraryHeader({ title, item, count, templates, href, action }: L
             {template.title}
           </Link>
         ))}
-      </dialog>
+      </dialog>}
     </header>
   );
 }
