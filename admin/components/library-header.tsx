@@ -1,31 +1,42 @@
-import { Plus, Search } from "lucide-react";
+import { LayoutTemplate, Plus, X } from "lucide-react";
 import Link from "next/link";
+import { useRef } from "react";
 import styles from "./library.module.css";
 
 type LibraryHeaderProps = {
   title: string;
   item: string;
   count?: number;
-  query: string;
-  onSearch: (query: string) => void;
+  templates: readonly { id: string; title: string }[];
   href: string;
   action: string;
 };
 
-export function LibraryHeader({ title, item, count, query, onSearch, href, action }: LibraryHeaderProps) {
-  const search = `Search ${item}s`;
+export function LibraryHeader({ title, item, count, templates, href, action }: LibraryHeaderProps) {
+  const picker = useRef<HTMLDialogElement>(null);
   return (
     <header className={styles.header}>
       <div className={styles.heading}>
         <h1>{title}</h1>
         <p aria-live="polite">{count !== undefined && `${count} ${item}${count === 1 ? "" : "s"}`}</p>
       </div>
-      <label className={styles.search}>
-        <Search size={16} aria-hidden />
-        <input type="search" placeholder={search} aria-label={search}
-          value={query} onChange={event => onSearch(event.target.value)} />
-      </label>
-      <Link href={href} className={styles.create}><Plus size={17} aria-hidden />{action}</Link>
+      <div className={styles.actions}>
+        <button type="button" className={styles.create} aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
+          <LayoutTemplate size={17} aria-hidden />Templates
+        </button>
+        <Link href={href} className={styles.create}><Plus size={17} aria-hidden />{action}</Link>
+      </div>
+      <dialog ref={picker} className={styles.picker} aria-labelledby="template-title">
+        <button type="button" aria-label="Close templates" onClick={() => picker.current?.close()}>
+          <X size={18} aria-hidden />
+        </button>
+        <h2 id="template-title">Choose a {item} template</h2>
+        {templates.map(template => (
+          <Link key={template.id} href={`${href}?template=${template.id}`} onNavigate={() => picker.current?.close()}>
+            {template.title}
+          </Link>
+        ))}
+      </dialog>
     </header>
   );
 }

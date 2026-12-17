@@ -8,8 +8,8 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { SoftwarePromptEditors } from "@/components/software-prompt-editors";
 import type { SoftwarePrompts } from "@/lib/software-prompts";
@@ -35,6 +35,8 @@ import {
 import { jobDetailHref, requestJobLaunch } from "@/lib/jobs";
 import { useJobs } from "@/lib/use-jobs";
 
+import { websiteTemplates } from "../templates";
+
 interface PendingRepository {
   name: string;
   description: string;
@@ -57,8 +59,15 @@ function responseError(value: unknown, fallback: string) {
 }
 
 export default function SoftwareBuilderPage() {
+  return <Suspense><SoftwareBuilderForm /></Suspense>;
+}
+
+function SoftwareBuilderForm() {
+  const templateId = useSearchParams().get("template");
   const router = useRouter();
-  const [idea, setIdea] = useState("");
+  const [idea, setIdea] = useState(() =>
+    websiteTemplates.find(template => template.id === templateId)?.idea ?? ""
+  );
   const [reprompt, setReprompt] = useState("");
   const [systemPrompts, setSystemPrompts] = useState<SoftwarePrompts | null>(null);
   const [database, setDatabase] = useState<DatabaseSelection | null>(null);

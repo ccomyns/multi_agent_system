@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Website } from "@/lib/website-library";
 import { LibraryHeader } from "@/components/library-header";
+import { websiteTemplates } from "./templates";
 import styles from "@/components/library.module.css";
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -50,7 +51,6 @@ function WebsiteCard({ site }: { site: Website }) {
 export default function WebsiteLibrary() {
   const [sites, setSites] = useState<Website[] | null>(null);
   const [error, setError] = useState(false);
-  const [query, setQuery] = useState("");
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
@@ -82,21 +82,18 @@ export default function WebsiteLibrary() {
     };
   }, [retry]);
 
-  const search = query.trim().toLowerCase();
-  const filtered = sites?.filter(site => (site.title + " " + site.url).toLowerCase().includes(search));
   return (
     <div className="app-shell app-layout">
       <main className={styles.main}>
         <div className={styles.content}>
-          <LibraryHeader title="Website library" item="website" count={filtered?.length}
-            query={query} onSearch={setQuery} href="/software/new" action="New project" />
+          <LibraryHeader title="Data Mining Library" item="website" count={sites?.length}
+            templates={websiteTemplates} href="/software/new" action="New Project" />
           {error && <p role="alert" className={styles.error}>Couldn’t refresh the library. <button onClick={() => setRetry(retry + 1)}>Retry</button></p>}
           <div className={styles.grid} aria-busy={!sites && !error}>
             {!sites && !error && Array.from({ length: 6 }, (_, i) => <div key={i} className={styles.skeleton} />)}
-            {filtered?.map(site => <WebsiteCard key={site.jobId} site={site} />)}
+            {sites?.map(site => <WebsiteCard key={site.jobId} site={site} />)}
           </div>
-          {filtered?.length === 0 && <p className={styles.empty}>{sites?.length
-            ? "No websites match your search." : "Your first website will appear here after publication and build completion."}</p>}
+          {sites?.length === 0 && <p className={styles.empty}>Your first website will appear here after publication and build completion.</p>}
         </div>
       </main>
     </div>

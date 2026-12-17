@@ -9,7 +9,7 @@ const sections = [
   {
     href: "/software", label: "Agents", Icon: Bot,
     modules: [
-      { href: "/software", label: "Software Builder" },
+      { href: "/software", label: "Data Miner" },
       { href: "/slides", label: "Slide Builder" },
     ],
   },
