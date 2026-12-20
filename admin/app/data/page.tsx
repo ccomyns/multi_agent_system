@@ -1,13 +1,7 @@
-import { Database } from "lucide-react";
+import { DataCatalog } from "./catalog";
 
-export const metadata = { title: "Data · Research Control" };
+export const metadata = { title: "Data Library · Research Control" };
 
 export default function DataPage() {
-  return (
-    <main className="section-placeholder">
-      <Database size={32} aria-hidden="true" />
-      <h1>Data</h1>
-      <p>Coming soon</p>
-    </main>
-  );
+  return <DataCatalog />;
 }

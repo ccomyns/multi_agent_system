@@ -57,6 +57,9 @@ override.tf.json
 crash.log
 crash.*.log
 
+# Local source data for the Companies import
+/companies.csv
+
 # Local tools and generated packages
 .tools/
 .playwright-mcp/
