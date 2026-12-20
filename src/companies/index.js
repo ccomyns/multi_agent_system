@@ -30,7 +30,7 @@ async function ingest(db, rows) {
     await db.query(sql, [JSON.stringify(rows.slice(i, i + 250))]);
   }
   await db.query(
-    "CREATE INDEX IF NOT EXISTS companies_market_cap ON public.companies (market_cap_usd DESC NULLS LAST, company_id)",
+    "CREATE INDEX IF NOT EXISTS companies_ticker ON public.companies (primary_ticker, company_id)",
   );
 }
 

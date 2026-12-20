@@ -2,7 +2,8 @@
 
 import { ArrowUpRight, Building2, Search } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { listCompanies } from "./companies/list-data";
+import { useEffect, useState } from "react";
 import library from "@/components/library.module.css";
 import styles from "./data.module.css";
 
@@ -17,6 +18,9 @@ const datasets = [
 
 export function DataCatalog() {
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    void listCompanies();
+  }, []);
   const matches = datasets.filter((d) =>
     (d.name + " " + d.description).toLowerCase().includes(query.trim().toLowerCase()),
   );
