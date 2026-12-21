@@ -60,3 +60,56 @@ test("import, upsert, search and paginate using PostgreSQL", async () => {
     await db.close();
   }
 });
+
+test("portfolio screening, search, linked profiles and reader isolation", async () => {
+  const { importPortfolio } = require("./portfolio");
+  const { profile } = require("../../admin/lib/company-search.ts");
+  const db = new PGlite();
+  try {
+    const local = {
+      query: (sql, params) => db.query(sql.replace("DATABASE shared_data", "DATABASE postgres"), params),
+    };
+    await bootstrap(
+      local,
+      [
+        {
+          company_id: "CIK1",
+          name: "Listed Inc.",
+          website: "https://www.listed.test",
+          search_text: "Listed",
+        },
+      ],
+      "x".repeat(40),
+    );
+    const companies = [
+      { name: "Startup", status: "shut_down" },
+      { name: "Listed" },
+      { name: "Alias", website: "https://listed.test/about" },
+      { name: "Unclear", status: "public_unverified" },
+    ].map((c, i) => ({ company_id: "vcco_" + i, status: "active", ...c }));
+    const firm = { investment_firm_id: "vc_firm_1", name: "Investor", firm_type: "venture_capital" };
+    const investments = [...companies.map((c) => c.company_id), "CIK1"].map((company_id) => ({
+      company_id,
+      investment_firm_id: firm.investment_firm_id,
+      company_kind: company_id === "CIK1" ? "public" : "private",
+    }));
+    await assert.rejects(
+      importPortfolio(db, { companies: [{ company_id: "CIK1" }], firms: [], investments: [] }),
+      /Public company ID/,
+    );
+    await importPortfolio(db, { companies, firms: [firm], investments });
+    await db.query("SET ROLE company_reader");
+    await assert.rejects(db.query("SELECT * FROM private_company_seed"), /permission denied/);
+    const list = await search(db, { kind: "private" });
+    assert.equal(list.total, 1);
+    assert.equal(list.companies[0].status, "shut_down");
+    assert.equal(await profile(db, "private", "vcco_1"), null);
+    assert.equal((await profile(db, "private", "vcco_0")).related[0].name, "Investor");
+    assert.equal((await profile(db, "firms", "vc_firm_1")).related.length, 2);
+    const result = await search(db, { kind: "firms", q: "investor" });
+    assert.equal(result.companies[0].private_count, 1);
+    assert.equal(result.companies[0].public_count, 1);
+  } finally {
+    await db.close();
+  }
+});

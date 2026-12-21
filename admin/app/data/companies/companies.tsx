@@ -6,11 +6,18 @@ import { useEffect, useRef, useState } from "react";
 import library from "@/components/library.module.css";
 import styles from "../data.module.css";
 
+import { directories, label, type Directory } from "@/lib/directories";
 import { listCompanies, type Results } from "./list-data";
 import { useSearchParams } from "next/navigation";
 const number = new Intl.NumberFormat("en-US");
 
-export function Companies() {
+const columns = {
+  public: ["Company", "Sector", "Headquarters", "Ticker"],
+  private: ["Company", "Investors", "Latest investment", "Status"],
+  firms: ["Firm", "Type", "Public companies", "Private companies"],
+};
+export function Companies({ kind }: { kind: Directory }) {
+  const noun = kind === "firms" ? "firms" : "companies";
   const params = useSearchParams();
   const q = (params.get("q") ?? "").slice(0, 150);
   const requested = Number(params.get("page"));
@@ -26,7 +33,7 @@ export function Companies() {
     const timer = window.setTimeout(
       async () => {
         try {
-          const result = await listCompanies(q, page, controller.signal);
+          const result = await listCompanies(kind, q, page, controller.signal);
           if (!controller.signal.aborted) setData(result);
         } catch (err) {
           if (!controller.signal.aborted)
@@ -39,7 +46,7 @@ export function Companies() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [q, page, retry]);
+  }, [kind, q, page, retry]);
 
   function go(next: number, query = q) {
     if (next === page && query === q) return;
@@ -69,10 +76,12 @@ export function Companies() {
       <div className={library.content}>
         <header className={library.header}>
           <div className={library.heading}>
-            <h1>Companies</h1>
+            <h1>{directories[kind]}</h1>
             <p aria-live="polite">
               {data
-                ? number.format(data.total) + (data.total === 1 ? " company" : " companies")
+                ? number.format(data.total) +
+                  " " +
+                  (data.total === 1 ? (kind === "firms" ? "firm" : "company") : noun)
                 : !error && "Searching…"}
             </p>
           </div>
@@ -80,8 +89,8 @@ export function Companies() {
             <Search size={17} aria-hidden />
             <input
               type="search"
-              aria-label="Search companies"
-              placeholder="Search companies…"
+              aria-label={`Search ${noun}`}
+              placeholder={`Search ${noun}…`}
               value={q}
               maxLength={150}
               onChange={(event) => {
@@ -91,9 +100,9 @@ export function Companies() {
           </label>
         </header>
         <div className={styles.bar}>
-          <Link href="/data">
+          <Link href="/data/companies">
             <ArrowLeft size={16} aria-hidden />
-            Data Library
+            Companies
           </Link>
           {pager}
         </div>
@@ -110,21 +119,20 @@ export function Companies() {
             </button>
           </p>
         )}
-        {data?.total === 0 && <p className={library.empty}>No companies match your search.</p>}
+        {data?.total === 0 && <p className={library.empty}>No {noun} match your search.</p>}
         {!!data?.total && (
           <>
             <div className={styles.list}>
               <div aria-hidden className={styles.columns}>
-                <span>Company</span>
-                <span>Sector</span>
-                <span>Headquarters</span>
-                <span>Ticker</span>
+                {columns[kind].map((title) => (
+                  <span key={title}>{title}</span>
+                ))}
               </div>
               {data.companies.map((item) => (
                 <Link
                   prefetch={false}
                   href={
-                    "/data/companies/" +
+                    `/data/companies/${kind}/` +
                     encodeURIComponent(item.company_id) +
                     (params.size ? "?" + params.toString() : "")
                   }
@@ -133,11 +141,31 @@ export function Companies() {
                 >
                   <span>
                     <strong>{item.name}</strong>
-                    <small>{item.primary_exchange}</small>
+                    <small>
+                      {"website" in item
+                        ? item.website?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")
+                        : item.primary_exchange}
+                    </small>
                   </span>
-                  <span>{item.sector || "—"}</span>
-                  <span>{[item.hq_city, item.hq_country].filter(Boolean).join(", ") || "—"}</span>
-                  <span className={styles.ticker}>{item.primary_ticker || "—"}</span>
+                  {"status" in item ? (
+                    <>
+                      <span>{item.vc_count}</span>
+                      <span>{item.latest_investment_year ?? "—"}</span>
+                      <span className={styles.ticker}>{label(item.status)}</span>
+                    </>
+                  ) : "firm_type" in item ? (
+                    <>
+                      <span>{label(item.firm_type)}</span>
+                      <span>{item.public_count}</span>
+                      <span className={styles.ticker}>{item.private_count}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{item.sector || "—"}</span>
+                      <span>{[item.hq_city, item.hq_country].filter(Boolean).join(", ") || "—"}</span>
+                      <span className={styles.ticker}>{item.primary_ticker || "—"}</span>
+                    </>
+                  )}
                   <ChevronRight size={16} aria-hidden />
                 </Link>
               ))}

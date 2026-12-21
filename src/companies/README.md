@@ -1,7 +1,7 @@
 # Companies
 
 The Next.js server connects to PostgreSQL over verified TLS as
-`company_reader`, which has SELECT access to `public.companies`.
+`company_reader`, which has SELECT access to `public.companies` and the portfolio data described below.
 The browser only calls the admin API. Keep the password server-side.
 
 Terraform and the running app do not need the CSV. To test the importer
@@ -38,3 +38,25 @@ Use the existing reader password to avoid disrupting other clients. Restart
 Next.js after configuration changes. Removing a row from the file leaves
 its database record in place. Retain a separate source backup if you need
 to recreate the dataset later.
+
+## Portfolio seed
+
+After loading public companies, run the one-time portfolio import from
+`src/companies` with Node 24 and SHARED_ADMIN_PASSWORD supplied securely.
+
+```sh
+node --env-file=../../admin/.env.local portfolio.js /path/to/company_data_seed
+```
+
+This checks the three portfolio CSVs against manifest.json and creates the
+tables and views in a transaction. It fails if they already exist.
+The public companies in RDS are the reference for screening. Duplicate IDs
+abort the import. Matching website hosts, similar normalized names or aliases,
+and public_unverified statuses are retained in private_company_seed with a
+review_reason and excluded from the reader views. Screening can flag distinct
+companies. Reassess these flags if public listings change. The private_companies
+view also checks public IDs at query time.
+
+The dashboard reads private_companies, investment_firms and firm_portfolio.
+Portfolio counts reflect visible links. Status comes from the seed and may
+reflect website availability alone.

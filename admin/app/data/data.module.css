@@ -220,3 +220,19 @@
     padding: 16px;
   }
 }
+.relationship {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 0;
+  text-decoration: none;
+  color: var(--blue);
+  border-top: 1px solid var(--border);
+}
+.relationship:hover strong {
+  text-decoration: underline;
+}
+.relationship small {
+  color: #556983;
+}
