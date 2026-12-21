@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Building2, Search } from "lucide-react";
+import { ArrowUpRight, BookOpen, Building2, Search } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import library from "@/components/library.module.css";
@@ -12,6 +12,12 @@ const datasets = [
     description: "Public and private companies, investment firms and their portfolios.",
     href: "/data/companies",
     icon: Building2,
+  },
+  {
+    name: "AI Publications",
+    description: "Read papers from ICML, ICLR, NeurIPS, ACL, EMNLP and COLM.",
+    href: "/data/publications",
+    icon: BookOpen,
   },
 ];
 

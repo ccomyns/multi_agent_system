@@ -1,5 +1,5 @@
 import { isDirectory } from "@/lib/directories";
-import { companyPool } from "@/lib/company-db";
+import { companyPool } from "@/lib/shared-db";
 import { search } from "@/lib/company-search";
 
 export async function GET(request: Request) {

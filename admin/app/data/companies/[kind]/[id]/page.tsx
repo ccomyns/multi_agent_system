@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { notFound } from "next/navigation";
-import { companyPool } from "@/lib/company-db";
+import { companyPool } from "@/lib/shared-db";
 import { directories, isDirectory, label } from "@/lib/directories";
 import { profile } from "@/lib/company-search";
 import library from "@/components/library.module.css";

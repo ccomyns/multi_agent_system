@@ -44,3 +44,39 @@ resource "aws_db_instance" "shared_data" {
 output "shared_data_host" {
   value = aws_db_instance.shared_data.address
 }
+
+# Original research files associated with the shared PostgreSQL datasets.
+resource "aws_s3_bucket" "shared_data" {
+  bucket        = "${var.project_name}-shared-data-${data.aws_caller_identity.current.account_id}-${random_id.suffix.hex}"
+  force_destroy = false
+}
+
+resource "aws_s3_bucket_public_access_block" "shared_data" {
+  bucket                  = aws_s3_bucket.shared_data.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "shared_data" {
+  bucket = aws_s3_bucket.shared_data.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_versioning" "shared_data" {
+  bucket = aws_s3_bucket.shared_data.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+output "shared_data_bucket" {
+  value = aws_s3_bucket.shared_data.id
+}
