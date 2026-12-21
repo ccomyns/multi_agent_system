@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, BookOpen, Building2, Search } from "lucide-react";
+import { ArrowUpRight, BookOpen, Building2, Search, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import library from "@/components/library.module.css";
@@ -12,6 +12,12 @@ const datasets = [
     description: "Public and private companies, investment firms and their portfolios.",
     href: "/data/companies",
     icon: Building2,
+  },
+  {
+    name: "People",
+    description: "Browse UVA PKP alumni and NCCS updates.",
+    href: "/data/people",
+    icon: Users,
   },
   {
     name: "AI Publications",

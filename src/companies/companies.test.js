@@ -113,3 +113,41 @@ test("portfolio screening, search, linked profiles and reader isolation", async 
     await db.close();
   }
 });
+
+test("alumni import preserves missing fields and restricts access to the People reader", async () => {
+  const { importPeople } = require("./people");
+  const db = new PGlite();
+  try {
+    const local = {
+      query: (sql, params) => db.query(sql.replace("DATABASE shared_data", "DATABASE postgres"), params),
+    };
+    const description = "A long update. ".repeat(200);
+    await db.query("CREATE ROLE company_reader");
+    await importPeople(
+      local,
+      {
+        uva: [
+          { name: "Example", grad_year: null },
+          { name: "Example", grad_year: 2010 },
+        ],
+        nccs: [{ name: "Another", description }],
+      },
+      "a".repeat(64),
+    );
+    await db.query("SET ROLE company_reader");
+    await assert.rejects(db.query("SELECT * FROM people.nccs"), /permission denied/);
+    await db.query("RESET ROLE");
+    await db.query("SET ROLE people_reader");
+    assert.equal((await db.query("SELECT description FROM people.nccs")).rows[0].description, description);
+    const rows = (await db.query("SELECT grad_year, collected_on::text FROM people.uva_pkp ORDER BY id"))
+      .rows;
+    assert.deepEqual(
+      rows.map((r) => r.grad_year),
+      [null, 2010],
+    );
+    assert.ok(rows.every((r) => r.collected_on === "2024-08-01"));
+    await assert.rejects(db.query("DELETE FROM people.uva_pkp"), /permission denied/);
+  } finally {
+    await db.close();
+  }
+});

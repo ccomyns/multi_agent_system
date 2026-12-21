@@ -2,9 +2,14 @@ import { readFileSync } from "node:fs";
 import { Pool } from "pg";
 
 let companies: Pool | undefined;
+let people: Pool | undefined;
 
 export function companyPool() {
   return (companies ??= readerPool("company_reader", process.env.COMPANY_READER_PASSWORD));
+}
+
+export function peoplePool() {
+  return (people ??= readerPool("people_reader", process.env.PEOPLE_READER_PASSWORD));
 }
 
 function readerPool(user: string, password: string | undefined) {

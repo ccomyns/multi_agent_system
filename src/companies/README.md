@@ -60,3 +60,25 @@ view also checks public IDs at query time.
 The dashboard reads private_companies, investment_firms and firm_portfolio.
 Portfolio counts reflect visible links. Status comes from the seed and may
 reflect website availability alone.
+
+## People directories
+
+The local admin dashboard uses a separate people_reader login for the people
+schema in shared_data. Keep dashboard access restricted to authorized users.
+Each directory loads its requested fields into the browser for local search.
+The source workbook and CSV belong in the ignored people_data directory.
+
+For a new database only, install openpyxl for Python 3 and configure the
+shared RDS host and CA bundle as above. Set PEOPLE_READER_PASSWORD in
+admin/.env.local to a new random 32-byte value encoded as 64 lowercase hex
+characters. Supply SHARED_ADMIN_PASSWORD securely to the import process.
+Run from src/companies with Node 24 after installing the package dependencies.
+
+```sh
+node --env-file=../../admin/.env.local people.js ../../people_data
+```
+
+The importer creates the schema, tables and reader in one transaction.
+It preserves the August 2024 snapshot date, stores missing fields as NULL
+and retains full NCCS descriptions. The dashboard limits the preview to
+eight lines. The import fails if the schema or role already exists.

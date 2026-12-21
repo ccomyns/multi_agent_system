@@ -59,6 +59,7 @@ crash.*.log
 
 # Local source data for the Companies import
 /companies.csv
+/people_data/
 
 # Local tools and generated packages
 .tools/
@@ -74,7 +75,7 @@ temp/
 /.codex-memory.md
 
 
-
+/slide_templates/*
 /test_data/*
 
 # Local image classification workspace and results
