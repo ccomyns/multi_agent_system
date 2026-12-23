@@ -5,6 +5,8 @@ import type { DeckCard } from "./schema";
 import styles from "@/components/library.module.css";
 import slide from "./slides.module.css";
 
+const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
 export function GeneratedLibrary({ onCount }: { onCount: (count: number) => void }) {
   const [cards, setCards] = useState<DeckCard[]>([]);
   const [active, setActive] = useState<string>();
@@ -58,7 +60,8 @@ export function GeneratedLibrary({ onCount }: { onCount: (count: number) => void
               />
               <h3>{card.title}</h3>
               <p>
-                {card.count} slides · Updated {new Date(card.updatedAt).toLocaleDateString()}
+                Updated <time dateTime={card.updatedAt}>{dateFormat.format(new Date(card.updatedAt))}</time>
+                {" · "}{card.count} {card.count === 1 ? "slide" : "slides"}
               </p>
             </div>
           </Link>
