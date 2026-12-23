@@ -40,7 +40,7 @@ test("presentation accepts native layouts and only simple PNG asset names", () =
   assert.equal(schema.validPresentation({ ...deck, slides: [slides[1]] }), false);
 });
 
-function harness(fail = false) {
+function harness(fail = false, job, deck) {
   const calls = [];
   class Command {
     constructor(input) {
@@ -66,6 +66,9 @@ function harness(fail = false) {
     "@/lib/aws": { awsClientOptions: () => ({}) },
     "@/lib/slide-store": {
       configured: true,
+      validId: () => true,
+      slideJob: async () => job,
+      metadata: async () => deck,
       db: new Client(),
       jobs: "jobs",
       launchTemplate: "lt-slide",
@@ -83,7 +86,7 @@ function harness(fail = false) {
       }),
     );
   }
-  return { post, calls };
+  return { post, calls, status: () => route.GET(new Request("http://localhost/api/slides/jobs?id=test")) };
 }
 test("engineering mode snapshots the theme and reserves the shared lock before launching", async () => {
   const { post, calls } = harness();
@@ -105,4 +108,17 @@ test("failed instance binding terminates the VM and releases the job", async () 
   assert.equal((await post()).status, 502);
   assert.equal(calls[3].InstanceIds[0], "i-slide");
   assert.equal(calls[4].failed, calls[1].ClientToken);
+});
+
+test("progress exposes recorded checkpoints and links only published slides", async () => {
+  const events = ["Creating presentation…", "Saved a draft with 3 slides."];
+  const job = { status: "running", launched_at: new Date().toISOString(), slide_events: events };
+  const deck = { title: "Architecture", count: 3, deckKey: "internal" };
+  const { status } = harness(false, job, deck);
+  assert.deepEqual(await (await status()).json(), { status: "running", events });
+  job.status = "completed";
+  assert.deepEqual(await (await status()).json(), {
+    status: "completed", events, deck: { title: "Architecture", count: 3 },
+  });
+  assert.equal((await harness(false, job).status()).status, 503);
 });

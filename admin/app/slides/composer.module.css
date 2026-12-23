@@ -150,3 +150,44 @@
 .launchNote { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .launchNote button { border: none; background: transparent; text-decoration: underline; }
 .launchNote button:disabled { opacity: .6; cursor: default; }
+
+.thread {
+  width: min(100%, 820px);
+  margin: 0 auto;
+  padding: clamp(32px, 7vh, 80px) 0 64px;
+  font-size: 16px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.sent {
+  width: fit-content;
+  max-width: 84%;
+  margin: 0 0 36px auto;
+  padding: 13px 20px;
+  border-radius: 23px 23px 5px 23px;
+  background: #e9edf3;
+  white-space: pre-wrap;
+}
+.agent, .steps li, .attachment { display: flex; align-items: center; gap: 10px; }
+.agent { margin-bottom: 14px; font-size: 15px; font-weight: 650; }
+.steps { padding: 0; margin: 0 0 18px; list-style: none; }
+.steps li { padding: 4px 1px; color: #606975; font-size: 15px; }
+.steps svg, .attachment svg { flex-shrink: 0; }
+.steps .current { color: #191c21; font-size: 16px; }
+.spinner { animation: rotate 1.2s linear infinite; }
+@keyframes rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.attachment {
+  gap: 16px;
+  border: 1px solid #dedfe3;
+  border-radius: 18px;
+  padding: 16px 20px;
+  background: white;
+  color: inherit;
+  text-decoration: none;
+}
+.attachment:hover, .attachment:focus-visible { border-color: #a9b4c2; box-shadow: 0 3px 12px #18283e0a; }
+.attachment svg:first-child { color: #cb521a; }
+.attachment svg:last-child { margin-left: auto; color: #606975; }
+.attachment strong { font-weight: 600; }
+.attachment small { display: block; color: #606975; }

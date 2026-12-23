@@ -46,7 +46,7 @@ export function GeneratedLibrary({ onCount }: { onCount: (count: number) => void
           </Link>
         )}
         {cards.map((card) => (
-          <Link key={card.id} href={"/slides/generated/" + card.id} className={styles.card}>
+          <Link key={card.id} href={"/slides/generated/" + card.id + "/view"} className={styles.card}>
             <div className={styles.site}>
               <Image
                 unoptimized

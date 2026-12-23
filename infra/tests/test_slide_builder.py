@@ -83,6 +83,28 @@ class SlideBuilderTests(unittest.TestCase):
         self.assertEqual(deck["mode"], "Engineering")
         self.assertEqual(stored[card["assetPrefix"]["S"]+"assets/graph.png"], b"PNG")
 
+    def test_progress_tracks_only_changed_saved_drafts(self):
+        run = self.run_job
+        run.put = MagicMock()
+        path = self.work / "deck.json"
+        path.write_text('{"slides":')
+        run.checkpoint()
+        run.db.update_item.assert_not_called()
+        path.write_text('{"slides":[{}]}')
+        run.checkpoint()
+        run.checkpoint()
+        run.put.assert_called_once()
+        run.db.update_item.assert_called_once()
+        update = run.db.update_item.call_args.kwargs
+        self.assertIn("list_append", update["UpdateExpression"])
+        self.assertEqual(update["ExpressionAttributeValues"][":event"],
+                         {"L": [{"S": "Saved a draft with 1 slide."}]})
+        path.write_text('{"slides":[{},{}]}')
+        run.checkpoint()
+        self.assertEqual(run.db.update_item.call_count, 2)
+        self.assertEqual(run.db.update_item.call_args.kwargs["ExpressionAttributeValues"][":phase"],
+                         {"S": "Saved a draft with 2 slides."})
+
     def test_failure_releases_only_owned_lock(self):
         self.run_job.finish()
         update, delete = self.run_job.db.transact_write_items.call_args.kwargs["TransactItems"]

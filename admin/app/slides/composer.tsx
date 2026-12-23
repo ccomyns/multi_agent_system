@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import type { Deck } from "./decks";
+import { GenerationChat } from "./generation-chat";
 import { Preview } from "./native-slide";
 import { TemplatePicker } from "./template-picker";
 import { layouts, orbit, type Theme } from "./themes";
@@ -45,6 +46,8 @@ export function Composer({ onStart }: { onStart: (deck: Deck) => void }) {
       slides: theme ? layouts(theme, title) : [title, ""], updatedAt: "",
     });
   }
+
+  if (busy) return <GenerationChat brief={prompt.trim()} />;
 
   return (
     <main className={`app-shell ${styles.page}`}>

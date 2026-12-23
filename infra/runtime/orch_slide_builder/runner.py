@@ -75,6 +75,7 @@ class Run:
         self.ssm = boto3.client("ssm")
         self.deadline = time.monotonic() + int(os.environ["TIME_LIMIT"])
         self.auth = None
+        self.last_draft = None
 
     def get(self):
         row = self.db.get_item(TableName=self.table, Key=attrs(pk=self.pk), ConsistentRead=True)["Item"]
@@ -89,8 +90,13 @@ class Run:
 
     def phase(self, text):
         update = self.condition()
-        update["ExpressionAttributeValues"][":phase"] = {"S": text}
-        self.db.update_item(**update, UpdateExpression="SET phase=:phase, updated_at=:now")
+        update["ExpressionAttributeValues"].update(attrs(**{
+            ":phase": text, ":empty": [], ":event": [text],
+        }))
+        self.db.update_item(**update, UpdateExpression=(
+            "SET phase=:phase, updated_at=:now, "
+            "slide_events=list_append(if_not_exists(slide_events,:empty),:event)"
+        ))
 
     def finish(self, card=None, reason="Generation failed."):
         update = self.condition()
@@ -138,10 +144,16 @@ class Run:
     def checkpoint(self):
         try:
             body = read(WORK / "deck.json")
-            json.loads(body)
+            draft = json.loads(body)
+            slides = draft.get("slides") if isinstance(draft, dict) else None
+            if not isinstance(slides, list) or not slides or body == self.last_draft:
+                return
             self.put("checkpoints/" + self.id + "/deck.json", body)
         except (ValueError, OSError):
-            pass
+            return
+        self.last_draft = body
+        count = len(slides)
+        self.phase(f"Saved a draft with {count} {'slide' if count == 1 else 'slides'}.")
 
     def publish(self, job):
         self.phase("Publishing slides…")

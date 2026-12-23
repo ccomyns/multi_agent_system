@@ -14,6 +14,14 @@ export const s3 = new S3Client(awsClientOptions());
 export const validId = (id: string) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
 export const failure = (error: string, status = 500) => Response.json({ error }, { status });
 
+export async function slideJob(id: string) {
+  if (!configured || !validId(id)) return;
+  const { Item } = await db.send(new GetCommand({
+    TableName: jobs, Key: { pk: "JOB#" + id }, ConsistentRead: true,
+  }));
+  if (Item?.type_of_job === "slide_builder") return Item;
+}
+
 export async function metadata(id: string) {
   if (!validId(id) || !configured) return;
   return (await db.send(new GetCommand({ TableName: table, Key: { id }, ConsistentRead: true }))).Item;

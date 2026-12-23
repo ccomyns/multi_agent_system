@@ -4,10 +4,10 @@ import {
   TerminateInstancesCommand,
   DescribeInstancesCommand,
 } from "@aws-sdk/client-ec2";
-import { GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { awsClientOptions } from "@/lib/aws";
-import { configured, db, failJob, failure, jobs, launchTemplate, validId } from "@/lib/slide-store";
+import { configured, db, failJob, failure, jobs, launchTemplate, metadata, slideJob, validId } from "@/lib/slide-store";
 import { isTheme } from "@/app/slides/schema";
 
 const ec2 = new EC2Client(awsClientOptions());
@@ -124,10 +124,8 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   const id = new URL(request.url).searchParams.get("id");
   if (!configured || !id || !validId(id)) return failure("Unknown job.", 404);
-  const job = (
-    await db.send(new GetCommand({ TableName: jobs, Key: { pk: "JOB#" + id }, ConsistentRead: true }))
-  ).Item;
-  if (job?.type_of_job !== "slide_builder") return failure("Slide job unavailable.", 404);
+  const job = await slideJob(id);
+  if (!job) return failure("Slide job unavailable.", 404);
   if (job.status === "initializing" && Date.now() - Date.parse(job.created_at) > 300000) {
     await failJob(id, "Launch timed out.");
     return Response.json({ status: "failed", error: "Launch timed out." });
@@ -148,8 +146,12 @@ export async function GET(request: Request) {
       return Response.json({ status: "failed", error: "Instance stopped before publication." });
     }
   }
+  const deck = job.status === "completed" ? await metadata(id) : undefined;
+  if (job.status === "completed" && !deck) return failure("Deck unavailable.", 503);
   return Response.json({
     status: job.status,
+    events: job.slide_events,
+    deck: deck && { title: deck.title, count: deck.count },
     phase: job.phase,
     error: job.failure_reason,
     updatedAt: job.updated_at,
