@@ -35,3 +35,9 @@ terraform -chdir=infra validate
 ## Launch permission check
 
 After deployment, from `admin` with Node 24, run `node --env-file=.env.local scripts/check-video-launch.mjs`. This compares the default and latest template versions, then submits the dashboard launch parameters with `DryRun: true`. Only the EC2 DryRunOperation response counts as success. The check never reserves a job slot and cannot validate the worker's boot sequence or Codex credentials.
+
+## Editing a published video
+
+Choose Edit beside Download to open that version's conversation. Enter sends an edit and Shift+Enter adds a line. Sending starts a new EC2 job with the selected version's settings. Each revision has its own library entry and a parent_id pointing to the selected job. Edit opens the latest completed cut. Each send launches a fresh worker under the shared job lock. The publication transaction links the parent to the new version. Only successful edits advance the sequence. S3 stores film.mp4, film_1.mp4, film_2.mp4 and so on in separate job folders. Downloads use the original video title with the same suffix.
+
+The worker loads the selected MP4, WebVTT and credits from S3 and the preceding prompts from DynamoDB. It edits the rendered footage. Original project layers are unavailable. For visual changes with unchanged timing, the worker can copy the existing narration and captions. Revised scripts and timing can incur new speech charges.

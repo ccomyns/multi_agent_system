@@ -3,12 +3,12 @@ import {
   S3Client,
   S3ServiceException,
 } from "@aws-sdk/client-s3";
+import { filmName } from "@/app/videos/catalog";
 import { bucket, video } from "@/lib/video-store";
 import { awsClientOptions } from "@/lib/aws";
 
 const s3 = new S3Client(awsClientOptions());
 const types = new Map([
-  ["film.mp4", "video/mp4"],
   ["poster.jpg", "image/jpeg"],
   ["captions.vtt", "text/vtt; charset=utf-8"],
 ]);
@@ -18,9 +18,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string; asset: string }> },
 ) {
   const { id, asset } = await params;
-  const type = types.get(asset);
-  if (!type || !bucket || !(await video(id)))
-    return new Response(null, { status: 404 });
+  const item = await video(id);
+  const type =
+    asset === filmName(item?.revision) ? "video/mp4" : types.get(asset);
+  if (!type || !bucket || !item) return new Response(null, { status: 404 });
   const range = request.headers.get("range");
   if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range))
     return new Response(null, { status: 416 });

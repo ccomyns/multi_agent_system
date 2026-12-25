@@ -191,3 +191,26 @@
 .attachment svg:last-child { margin-left: auto; color: #606975; }
 .attachment strong { font-weight: 600; }
 .attachment small { display: block; color: #606975; }
+
+.page:has(.scroll) { padding: 0; overflow: hidden; }
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: clamp(14px, 3vw, 36px);
+}
+.scroll .back { width: fit-content; }
+.videoChat .scroll { padding-bottom: 0; }
+.videoChat .thread { padding-bottom: 24px; }
+.turn + .turn { margin-top: 40px; }
+.followUp {
+  flex: none;
+  width: min(100%, 892px);
+  margin: 0 auto;
+  padding: 8px clamp(14px, 3vw, 36px) 20px;
+}
+.followUp .box { box-shadow: 0 3px 18px #10263e0d; }
+.followUp textarea { min-height: 48px; max-height: 24vh; margin-bottom: 6px; }
+.followUp small { margin-left: 8px; color: #626d7b; font-size: 13px; }
+.followUp .send { flex-shrink: 0; }
+.followUp [role=alert] { color: #a12b20; margin: 0 12px 10px; }

@@ -40,10 +40,16 @@ function launcher(fail) {
   const calls = [];
   async function send(command) {
     calls.push(command);
-    if (fail === "lock" && command instanceof doc.TransactWriteCommand)
+    if (
+      ["lock", "race"].includes(fail) &&
+      command instanceof doc.TransactWriteCommand
+    )
       throw new dynamo.TransactionCanceledException({
         $metadata: {},
-        CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+        CancellationReasons: [
+          ...(fail === "race" ? [{}, {}] : []),
+          { Code: "ConditionalCheckFailed" },
+        ],
       });
     if (fail === "bind" && command instanceof doc.UpdateCommand) throw Error();
     return { Instances: [{ InstanceId: "i-test" }] };
@@ -56,6 +62,23 @@ function launcher(fail) {
     "@/lib/video-launch": load("../lib/video-launch.ts"),
     "@/lib/video-store": {
       configured: true,
+      validId: (id) => id === sourceId,
+      videoJob: async () => ({
+        ...prompt,
+        ...(fail === "stale" ? { next_id: "newer" } : {}),
+        ...(fail === "revision"
+          ? { parent_id: "root", original_title: "Artico", revision: 1 }
+          : {}),
+        status: fail === "running" ? "running" : "completed",
+      }),
+      video: async () =>
+        fail === "missing"
+          ? undefined
+          : {
+              id: sourceId,
+              title: fail === "revision" ? "Artico_1" : "Artico",
+              seconds: 31,
+            },
       jobs: "jobs",
       launchTemplate: "lt-test",
       db: { send },
@@ -121,4 +144,73 @@ test("binding failure terminates the worker and fails the same job", async () =>
   assert.equal((await submit()).status, 502);
   assert.equal(calls[3].input.InstanceIds[0], "i-test");
   assert.equal(calls[4].failed, calls[1].input.ClientToken);
+});
+
+const sourceId = "6332133f-5372-4353-9c7d-3997cf5f84d8";
+test("edit links to the selected version and inherits trusted settings", async () => {
+  const { calls, submit } = launcher();
+  const response = await submit({
+    parentId: sourceId,
+    brief: "  Fix the logo  ",
+    seconds: 120,
+    template: "motion",
+    narration: false,
+  });
+  assert.equal(response.status, 202);
+  const item = calls[0].input.TransactItems[1].Put.Item;
+  assert.notEqual(item.job_id, sourceId);
+  assert.equal(item.parent_id, sourceId);
+  assert.equal(item.original_title, "Artico");
+  assert.equal(item.revision, 1);
+  assert.equal(
+    calls[0].input.TransactItems[2].ConditionCheck.Key.pk,
+    "JOB#" + sourceId,
+  );
+  assert.equal(item.original_task, "Fix the logo");
+  assert.equal(item.seconds, prompt.seconds);
+  assert.equal(item.narration, prompt.narration);
+  assert.equal(item.template, prompt.template);
+});
+
+test("reject edits without a published source before reserving EC2", async () => {
+  for (const state of ["missing", "running"]) {
+    const { calls, submit } = launcher(state);
+    assert.equal(
+      (await submit({ brief: "Edit", parentId: sourceId })).status,
+      404,
+    );
+    assert.equal((await submit({ ...prompt, parentId: "bad" })).status, 400);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("edits reject a busy slot, stale parent and publication race without launching", async () => {
+  for (const state of ["lock", "stale", "race"]) {
+    const { calls, submit } = launcher(state);
+    assert.equal(
+      (await submit({ brief: "Edit", parentId: sourceId })).status,
+      409,
+    );
+    assert.equal(
+      calls.some((call) => call instanceof ec2.RunInstancesCommand),
+      false,
+    );
+  }
+});
+
+test("a second revision inherits the original title and uses a fresh instance", async () => {
+  const { calls, submit } = launcher("revision");
+  const response = await submit({
+    brief: "Change color",
+    parentId: sourceId,
+    revision: 99,
+  });
+  assert.equal(response.status, 202);
+  const item = calls[0].input.TransactItems[1].Put.Item;
+  assert.equal(item.revision, 2);
+  assert.equal(item.original_title, "Artico");
+  assert.equal(calls[1].input.LaunchTemplate.Version, "$Default");
+  const { filmName } = load("../app/videos/catalog.ts");
+  assert.equal(filmName(), "film.mp4");
+  assert.equal(filmName(item.revision), "film_2.mp4");
 });

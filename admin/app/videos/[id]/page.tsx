@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Download } from "lucide-react";
+import { ArrowLeft, Download, Pencil } from "lucide-react";
 import { video } from "@/lib/video-store";
+import { filmName } from "../catalog";
 import s from "../videos.module.css";
 
 export default async function Watch({
@@ -13,6 +14,7 @@ export default async function Watch({
   const item = await video(id);
   if (!item) notFound();
   const prefix = "/api/videos/" + id;
+  const film = prefix + "/" + filmName(item.revision);
   return (
     <main className={`app-shell ${s.watch}`}>
       <header>
@@ -20,7 +22,11 @@ export default async function Watch({
           <ArrowLeft size={16} />
           Video Library
         </Link>
-        <a href={prefix + "/film.mp4"} download={item.title + ".mp4"}>
+        <Link href={`/videos/jobs/${id}`} prefetch={false}>
+          <Pencil size={16} />
+          Edit
+        </Link>
+        <a href={film} download={item.title + ".mp4"}>
           <Download size={16} />
           Download
         </a>
@@ -31,7 +37,7 @@ export default async function Watch({
           playsInline
           preload="metadata"
           poster={prefix + "/poster.jpg"}
-          src={prefix + "/film.mp4"}
+          src={film}
           aria-label={item.title}
         >
           <track

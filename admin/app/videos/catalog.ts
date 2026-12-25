@@ -30,7 +30,12 @@ export const templateFor = (id: unknown) =>
 export const durationLabel = (seconds: number) =>
   Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 
+export function filmName(revision = 0) {
+  return revision ? `film_${revision}.mp4` : "film.mp4";
+}
+
 export type Video = {
+  revision?: number;
   id: string;
   title: string;
   template: string;

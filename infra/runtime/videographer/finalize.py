@@ -54,7 +54,7 @@ def probe(path):
     ]))["streams"][0]
 
 
-def finalize(seconds):
+def finalize(seconds, editing=False):
     require(5 <= seconds <= 180, "Invalid requested duration")
     for name, limit in [("render.mp4", 500_000_000), ("video.json", 96000)]:
         path = Path(name)
@@ -64,7 +64,7 @@ def finalize(seconds):
     duration = float(stream["duration"])
     require(1 <= duration <= 360, "Invalid render duration")
     # Keep extra footage and hold the last frame for any trailing captions.
-    seconds = math.ceil(max(seconds, duration, data["captions"][-1]["end"]))
+    seconds = math.ceil(max(0 if editing else seconds, duration, data["captions"][-1]["end"]))
     require(seconds <= 360, "Excessive caption duration")
     info, captions = metadata(data, seconds)
     require(len(captions.encode()) <= 64000 and len(json.dumps(info).encode()) <= 48000, "Reduce metadata")
@@ -149,8 +149,28 @@ def mix(seconds, folder):
     (output / "result.json").write_text(json.dumps(info))
 
 
+def reuse_narration():
+    previous = Path("previous")
+    info = Path("result.json").read_bytes()
+    seconds = json.loads(info)["seconds"]
+    require(json.loads((previous / "result.json").read_bytes())["seconds"] == seconds,
+            "Duration changed")
+    output = Path("voiced")
+    output.mkdir(exist_ok=True)
+    film = output / "film.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file",
+                    "-i", "film.mp4", "-protocol_whitelist", "file", "-i", previous / "film.mp4",
+                    "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", film],
+                   check=True)
+    require(film.stat().st_size <= 250_000_000, "Narrated video too large")
+    (output / "result.json").write_bytes(info)
+    (output / "captions.vtt").write_bytes((previous / "captions.vtt").read_bytes())
+
+
 if __name__ == "__main__":
     if sys.argv[2:3] == ["--mix"]:
         mix(int(sys.argv[1]), Path(sys.argv[3]))
+    elif sys.argv[2:3] == ["--reuse"]:
+        reuse_narration()
     else:
-        finalize(int(sys.argv[1]))
+        finalize(int(sys.argv[1]), editing=sys.argv[2:3] == ["--edit"])

@@ -122,9 +122,13 @@
   overflow: auto;
   background: #f9fafc;
 }
+.watch header a:first-child {
+  margin-right: auto;
+}
 .watch header {
   display: flex;
-  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
   padding: 14px 4%;
   background: white;
   border-bottom: 1px solid #dde5ef;
@@ -162,6 +166,8 @@
   .toolbar label svg {
     display: none;
   }
+  .watch header { gap: 6px; padding-inline: 10px; }
+  .watch header a svg { display: none; }
   .watch header a {
     padding: 9px;
     font-size: 13px;

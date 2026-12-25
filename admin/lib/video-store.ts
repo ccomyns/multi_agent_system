@@ -117,3 +117,20 @@ export async function videoStatus(id: string) {
   }
   return job;
 }
+
+export async function activeVideoJob() {
+  const lock = await db.send(
+    new GetCommand({
+      TableName: jobs,
+      Key: { pk: "ACTIVE_JOB" },
+      ConsistentRead: true,
+    }),
+  );
+  const ref = lock.Item?.active_job_id;
+  const job = ref?.startsWith("JOB#")
+    ? await videoStatus(ref.slice(4))
+    : undefined;
+  return job && ["initializing", "running"].includes(job.status)
+    ? job
+    : undefined;
+}

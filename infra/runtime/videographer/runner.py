@@ -26,6 +26,10 @@ SER = TypeSerializer()
 DES = TypeDeserializer()
 
 
+def film_name(revision):
+    return f"film_{revision}.mp4" if revision else "film.mp4"
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -116,9 +120,37 @@ class Run:
         self.deadline = time.monotonic() + int(os.environ["TIME_LIMIT"])
         self.auth = None
 
-    def get(self):
-        row = self.db.get_item(TableName=self.table, Key=attrs(pk=self.pk), ConsistentRead=True)["Item"]
+    def get(self, job_id=None):
+        pk = "JOB#" + job_id if job_id else self.pk
+        row = self.db.get_item(TableName=self.table, Key=attrs(pk=pk), ConsistentRead=True)["Item"]
         return {key: DES.deserialize(value) for key, value in row.items()}
+
+    def prepare_edit(self, parent_id):
+        self.phase("Loading the previous video and conversation")
+        source = WORK / "previous"
+        source.mkdir(mode=0o755)
+        history = []
+        seen = {self.id}
+        current = parent_id
+        while current:
+            current = str(uuid.UUID(current))
+            if current in seen:
+                raise ValueError("Circular video history")
+            seen.add(current)
+            parent = self.get(current)
+            if parent["type_of_job"] != "videographer" or parent["status"] != "completed":
+                raise ValueError("Invalid source video")
+            if current == parent_id:
+                source_film = film_name(parent.get("revision", 0))
+            history.append(parent["original_task"])
+            current = parent.get("parent_id")
+        (source / "messages.json").write_text(json.dumps(history[::-1]))
+        for name in ("film.mp4", "captions.vtt", "result.json"):
+            asset = source_film if name == "film.mp4" else name
+            self.s3.download_file(self.bucket, f"videos/{uuid.UUID(parent_id)}/{asset}", str(source / name))
+        for path in source.iterdir():
+            path.chmod(0o444)
+        source.chmod(0o755)
 
     def condition(self):
         return {"TableName": self.table, "Key": attrs(pk=self.pk),
@@ -137,7 +169,7 @@ class Run:
             "video_events=list_append(if_not_exists(video_events,:empty),:event)"
         ))
 
-    def finish(self, card=None, reason="Generation failed."):
+    def finish(self, card=None, reason="Generation failed.", parent_id=None):
         update = self.condition()
         update["UpdateExpression"] = "SET #s=:end, finished_at=:now, updated_at=:now"
         update["ExpressionAttributeValues"][":end"] = {"S": "completed" if card else "failed"}
@@ -150,6 +182,15 @@ class Run:
         if card:
             actions.append({"Put": {"TableName": os.environ["VIDEO_TABLE"], "Item": attrs(**card),
                                      "ConditionExpression": "attribute_not_exists(id)"}})
+            if parent_id:
+                # Advance the chain only when the new catalog entry commits.
+                actions.append({"Update": {
+                    "TableName": self.table, "Key": attrs(pk="JOB#" + parent_id),
+                    "UpdateExpression": "SET next_id=:child",
+                    "ConditionExpression": "#s=:done AND attribute_not_exists(next_id)",
+                    "ExpressionAttributeNames": {"#s": "status"},
+                    "ExpressionAttributeValues": attrs(**{":child": self.id, ":done": "completed"}),
+                }})
         self.db.transact_write_items(TransactItems=actions, ClientRequestToken=str(uuid.uuid4()))
 
     def put(self, key, data, content_type="application/json"):
@@ -237,17 +278,23 @@ class Run:
     def publish(self, job, output):
         self.phase("Publishing video")
         info = json.loads(read(output / "result.json", 48000))
+        revision = int(job.get("revision", 0))
+        if revision:
+            info["title"] = f"{job['original_title']}_{revision}"
         prefix = f"videos/{self.id}/"
         for name, mime, limit in [("film.mp4", "video/mp4", 250_000_000),
                                   ("poster.jpg", "image/jpeg", 4_000_000),
                                   ("captions.vtt", "text/vtt", 64000),
                                   ("result.json", "application/json", 48000)]:
             source = WORK if name == "poster.jpg" else output
-            self.put(prefix + name, read(source / name, limit), mime)
+            asset = film_name(revision) if name == "film.mp4" else name
+            data = json.dumps(info).encode() if name == "result.json" else read(source / name, limit)
+            self.put(prefix + asset, data, mime)
         self.persist_auth()
         self.auth = None
         self.finish(dict(id=self.id, title=info["title"], seconds=info["seconds"],
-                         template=job["template"], updatedAt=now(), sources=info["sources"]))
+                         template=job["template"], updatedAt=now(), sources=info["sources"],
+                         revision=revision), parent_id=job.get("parent_id"))
 
     def run(self):
         job = self.get()
@@ -277,6 +324,13 @@ class Run:
                      if narration else "Captions only. No voiceover.")
         brief = (f"Use $videographer. Produce a {seconds}-second film using the {job['template']} template. "
                  f"{direction} User brief follows.\n{job['original_task']}")
+        if job.get("parent_id"):
+            self.prepare_edit(job["parent_id"])
+            brief = (f"Use $videographer. Edit the existing {job['template']} cut in previous/film.mp4. Read previous/messages.json "
+                     "for the conversation in chronological order, previous/captions.vtt and "
+                     "previous/result.json for actual timing and credits. Apply the latest request "
+                     "and preserve unaffected footage. The original duration is a target. "
+                     f"{direction} Latest edit request: {job['original_task']}")
         feedback = ""
         for attempt in range(3):
             self.phase("Writing and composing the video" if not attempt else f"Revising the video · pass {attempt}")
@@ -284,12 +338,22 @@ class Run:
             if code:
                 raise RuntimeError("Codex exited unsuccessfully")
             self.phase("Checking the video, captions and credits")
-            code, report = self.command(["/usr/bin/python3", "-I", str(ROOT / "finalize.py"), str(seconds)], 420)
+            validate = ["/usr/bin/python3", "-I", str(ROOT / "finalize.py"), str(seconds)]
+            if job.get("parent_id"):
+                validate.append("--edit")
+            code, report = self.command(validate, 420)
             if not code:
                 output = WORK
-                if narration:
+                data = json.loads(read(WORK / "video.json", 96000))
+                if narration and job.get("parent_id") and data.get("reuseNarration") is True:
+                    self.phase("Matching the original voice track and captions")
+                    code, _ = self.command(["/usr/bin/python3", "-I", str(ROOT / "finalize.py"),
+                                            str(seconds), "--reuse"], 90)
+                    if not code:
+                        output = WORK / "voiced"
+                if narration and output == WORK:
                     try:
-                        script = speech_script(json.loads(read(WORK / "video.json", 96000)), seconds)
+                        script = speech_script(data, seconds)
                     except ValueError:
                         self.phase("Narration exceeded the script budget. Publishing with captions only.")
                     else:

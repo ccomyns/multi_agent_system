@@ -16,6 +16,8 @@ import {
   launchTemplate,
   video,
   videoStatus,
+  videoJob,
+  validId,
 } from "@/lib/video-store";
 
 export async function POST(request: Request) {
@@ -26,16 +28,42 @@ export async function POST(request: Request) {
   )
     return failure("Invalid launch request.", 400);
   const input = await request.json().catch(() => null);
-  const template = templateFor(input?.template);
   if (
-    !template ||
     typeof input?.brief !== "string" ||
     !input.brief.trim() ||
-    input.brief.length > 16000 ||
-    typeof input.narration !== "boolean" ||
-    !durations.includes(input.seconds)
+    input.brief.length > 16000
   )
-    return failure("Check the prompt, template and video length.", 400);
+    return failure("Enter a message of up to 16,000 characters.", 400);
+
+  const { parentId } = input;
+  let settings = input;
+  let edit;
+  const stale = () =>
+    failure("A newer version is ready. Refresh to edit it.", 409);
+  if (parentId !== undefined) {
+    if (typeof parentId !== "string" || !validId(parentId))
+      return failure("Invalid video ID.", 400);
+    const [parent, item] = await Promise.all([
+      videoJob(parentId),
+      video(parentId),
+    ]);
+    if (!item || parent?.status !== "completed")
+      return failure("Select a completed video to edit.", 404);
+    if (parent.next_id) return stale();
+    settings = parent;
+    edit = {
+      parent_id: parentId,
+      revision: (parent.revision ?? 0) + 1,
+      original_title: parent.parent_id ? parent.original_title : item.title,
+    };
+  }
+  const template = templateFor(settings.template);
+  if (
+    !template ||
+    typeof settings.narration !== "boolean" ||
+    !durations.includes(settings.seconds)
+  )
+    return failure("Check the template and video length.", 400);
 
   const id = crypto.randomUUID();
   const pk = "JOB#" + id;
@@ -60,8 +88,9 @@ export async function POST(request: Request) {
                 job_id: id,
                 original_task: input.brief.trim(),
                 template: template.id,
-                seconds: input.seconds,
-                narration: input.narration,
+                seconds: settings.seconds,
+                narration: settings.narration,
+                ...edit,
                 type_of_job: "videographer",
                 status: "initializing",
                 created_at: now,
@@ -70,6 +99,20 @@ export async function POST(request: Request) {
               ConditionExpression: "attribute_not_exists(pk)",
             },
           },
+          ...(edit
+            ? [
+                {
+                  ConditionCheck: {
+                    TableName: jobs,
+                    Key: { pk: "JOB#" + edit.parent_id },
+                    ConditionExpression:
+                      "#s = :done AND attribute_not_exists(next_id)",
+                    ExpressionAttributeNames: { "#s": "status" },
+                    ExpressionAttributeValues: { ":done": "completed" },
+                  },
+                },
+              ]
+            : []),
         ],
       }),
     );
@@ -82,6 +125,11 @@ export async function POST(request: Request) {
         "Another agent is running. Wait for it to finish before starting a video.",
         409,
       );
+    if (
+      error instanceof TransactionCanceledException &&
+      error.CancellationReasons?.[2]?.Code === "ConditionalCheckFailed"
+    )
+      return stale();
     return failure("Could not reserve the video job.", 502);
   }
   let instance;

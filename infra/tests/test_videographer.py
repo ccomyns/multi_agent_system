@@ -67,6 +67,40 @@ class VideoTest(unittest.TestCase):
     def test_mix_failure_publishes_original(self):
         self.check_publication(True, fail_mix=True)
 
+    def test_edit_sources_and_history(self):
+        job = self.run_job
+        parent = "11111111-1111-4111-8111-111111111111"
+        root = "22222222-2222-4222-8222-222222222222"
+        completed = dict(type_of_job="videographer", status="completed")
+        job.db.get_item.side_effect = [
+            {"Item": runner.attrs(**completed, original_task="Second", parent_id=root, revision=1)},
+            {"Item": runner.attrs(**completed, original_task="First")},
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runner, "WORK", Path(tmp)):
+            job.s3.download_file.side_effect = lambda bucket, key, dest: Path(dest).write_text(key)
+            job.prepare_edit(parent)
+            source = Path(tmp) / "previous"
+            self.assertEqual(json.loads((source / "messages.json").read_text()), ["First", "Second"])
+            for name in ("film.mp4", "captions.vtt", "result.json"):
+                asset = "film_1.mp4" if name == "film.mp4" else name
+                self.assertEqual((source / name).read_text(), f"videos/{parent}/{asset}")
+
+    def test_publish_revision(self):
+        job = self.run_job
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"VIDEO_TABLE": "videos"}):
+            work = Path(tmp).resolve()
+            for name in ("film.mp4", "poster.jpg", "captions.vtt"):
+                (work / name).write_bytes(b"test")
+            (work / "result.json").write_text(json.dumps(dict(title="Changed", seconds=61, sources=[])))
+            with patch.multiple(runner, HOME=work, WORK=work), patch.object(job, "put") as put:
+                job.publish(dict(parent_id="prev", original_title="Artico", revision=2, template="motion"), work)
+                self.assertEqual(put.call_args_list[0].args[0], f"videos/{job.id}/film_2.mp4")
+                self.assertEqual(json.loads(put.call_args_list[-1].args[1])["title"], "Artico_2")
+            actions = job.db.transact_write_items.call_args.kwargs["TransactItems"]
+            self.assertEqual(actions[2]["Put"]["Item"]["title"]["S"], "Artico_2")
+            self.assertEqual(actions[3]["Update"]["Key"]["pk"]["S"], "JOB#prev")
+            self.assertIn("attribute_not_exists(next_id)", actions[3]["Update"]["ConditionExpression"])
+
     def test_provider_errors(self):
         with patch.object(runner.http.client, "HTTPSConnection") as connection:
             response = connection.return_value.getresponse.return_value
@@ -149,6 +183,14 @@ class VideoTest(unittest.TestCase):
             codecs = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
                 "stream=codec_name", "-of", "csv=p=0", published], text=True).splitlines()
             self.assertEqual(codecs, ["h264", "aac"] if narration and not fail_mix else ["h264"])
+            if narration and not fail_mix and not overrun:
+                (work / "voiced").rename(work / "previous")
+                subprocess.run([sys.executable, str(root / "finalize.py"), "15", "--reuse"], cwd=work, check=True)
+                self.assertEqual((work / "voiced/captions.vtt").read_text(), vtt)
+                def audio(path):
+                    return subprocess.check_output(["ffmpeg", "-v", "error", "-i", path,
+                                                    "-map", "0:a", "-c", "copy", "-f", "adts", "-"])
+                self.assertEqual(audio(published), audio(work / "voiced/film.mp4"))
         self.assertEqual({Path(k).name for k in objects}, {"film.mp4", "poster.jpg", "captions.vtt", "result.json"})
         actions = job.db.transact_write_items.call_args.kwargs["TransactItems"]
         self.assertEqual(actions[2]["Put"]["Item"]["id"]["S"], job.id)
