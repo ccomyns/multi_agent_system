@@ -1,24 +1,27 @@
 "use client";
 
-import { ArrowLeft, ArrowUpRight, Check, LoaderCircle, Presentation } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, LoaderCircle, Presentation, Film } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import styles from "./composer.module.css";
-import type { DeckCard } from "./schema";
+import { durationLabel } from "../videos/catalog";
 
 type Progress = {
   status: string;
   phase?: string;
   events?: string[];
-  deck?: Pick<DeckCard, "title" | "count">;
+  deck?: { title: string; count: number };
+  video?: { title: string; seconds: number };
   error?: string;
 };
 
-type Props = { id?: string; brief: string; initialEvents?: string[]; initialPhase?: string };
+type Props = { kind?: "slides" | "videos"; id?: string; brief: string; initialEvents?: string[]; initialPhase?: string };
 
-export function GenerationChat({ id, brief, initialEvents, initialPhase }: Props) {
+export function GenerationChat({ kind = "slides", id, brief, initialEvents, initialPhase }: Props) {
   const [events, setEvents] = useState(initialEvents ?? (initialPhase ? [initialPhase] : []));
-  const [deck, setDeck] = useState<Progress["deck"]>();
+  const [result, setResult] = useState<Progress["deck"] | Progress["video"]>();
+  const film = kind === "videos";
+  const Icon = film ? Film : Presentation;
   const [error, setError] = useState("");
   const [retrying, setRetrying] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
@@ -30,10 +33,10 @@ export function GenerationChat({ id, brief, initialEvents, initialPhase }: Props
     let timer: ReturnType<typeof setTimeout>;
     async function check() {
       try {
-        const response = await fetch("/api/slides/jobs?id=" + id, {
+        const response = await fetch(`/api/${kind}/jobs?id=` + id, {
           signal: controller.signal, cache: "no-store",
         });
-        if (response.status === 404) return setError("Slide job unavailable.");
+        if (response.status === 404) return setError("Job unavailable.");
         if (!response.ok) throw Error();
         const job: Progress = await response.json();
         if (controller.signal.aborted) return;
@@ -42,7 +45,7 @@ export function GenerationChat({ id, brief, initialEvents, initialPhase }: Props
         if (events) setEvents(events);
         else if (phase) setEvents(previous => previous.at(-1) === phase ? previous : [...previous, phase]);
         if (job.status === "failed") return setError(job.error || "Generation failed.");
-        if (job.deck) return setDeck(job.deck);
+        if (job.deck || job.video) return setResult(job.deck ?? job.video);
       } catch {
         if (controller.signal.aborted) return;
         setRetrying(true);
@@ -54,25 +57,25 @@ export function GenerationChat({ id, brief, initialEvents, initialPhase }: Props
       controller.abort();
       clearTimeout(timer);
     };
-  }, [id]);
+  }, [id, kind]);
 
   useEffect(() => {
     if (follow.current) bottom.current?.scrollIntoView({ block: "nearest" });
-  }, [events.length, deck, error, retrying]);
+  }, [events.length, result, error, retrying]);
 
   const messages = ["Starting the EC2 instance...", ...events];
   return (
     <main className={`app-shell ${styles.page}`} onScroll={({ currentTarget: el }) => {
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     }}>
-      <Link href="/slides" className={styles.back}><ArrowLeft size={16} /> Slide Library</Link>
+      <Link href={`/${kind}`} className={styles.back}><ArrowLeft size={16} /> {film ? "Video" : "Slide"} Library</Link>
       <div className={styles.thread}>
         <p className={styles.sent}><span className="sr-only">You </span>{brief}</p>
-        <h1 className={styles.agent}><Presentation size={18} />Slide Builder</h1>
+        <h1 className={styles.agent}><Icon size={18} />{film ? "Videographer" : "Slide Builder"}</h1>
         <div aria-live="polite" aria-relevant="additions text">
           <ol className={styles.steps}>
             {messages.map((message, index) => {
-              const current = index === messages.length - 1 && !deck;
+              const current = index === messages.length - 1 && !result;
               return <li key={index} className={current ? styles.current : undefined}>
                 {current && !error ? <LoaderCircle size={16} className={styles.spinner} aria-hidden /> :
                   current ? null : <Check size={16} aria-hidden />}
@@ -81,10 +84,10 @@ export function GenerationChat({ id, brief, initialEvents, initialPhase }: Props
             })}
           </ol>
           {retrying && !error && <p>Reconnecting to the job…</p>}
-          {error && <p role="alert">{error} <Link href="/slides/new">New deck</Link></p>}
-          {deck && <Link href={`/slides/generated/${id}/view`} prefetch={false} className={styles.attachment}>
-            <Presentation size={24} aria-hidden />
-            <span><strong>{deck.title}</strong><small>{deck.count} {deck.count === 1 ? "slide" : "slides"}</small></span>
+          {error && <p role="alert">{error} <Link href={`/${kind}/new`}>New {film ? "video" : "deck"}</Link></p>}
+          {result && <Link href={film ? `/videos/${id}` : `/slides/generated/${id}/view`} prefetch={false} className={styles.attachment}>
+            <Icon size={24} aria-hidden />
+            <span><strong>{result.title}</strong><small>{"seconds" in result ? durationLabel(result.seconds) : `${result.count} ${result.count === 1 ? "slide" : "slides"}`}</small></span>
             <ArrowUpRight size={18} aria-hidden />
           </Link>}
         </div>

@@ -147,16 +147,17 @@ resource "aws_launch_template" "slide_builder" {
     }
   }
   user_data = base64encode(templatefile("${local.slide_runtime_dir}/bootstrap.sh.tftpl", {
-    region    = var.aws_region
-    auth      = local.codex_auth_ssm_parameter_name
-    jobs      = aws_dynamodb_table.jobs.name
-    table     = aws_dynamodb_table.slide_decks.name
-    bucket    = aws_s3_bucket.slide_decks.id
-    workspace = aws_s3_bucket.agent_workspace.id
-    key       = aws_s3_object.slide_runtime.key
-    hash      = data.archive_file.slide_runtime.output_sha256
-    minutes   = var.slide_builder_timeout_minutes
-    model     = var.software_builder_orchestrator_model
+    region       = var.aws_region
+    auth         = local.codex_auth_ssm_parameter_name
+    jobs         = aws_dynamodb_table.jobs.name
+    table        = aws_dynamodb_table.slide_decks.name
+    bucket       = aws_s3_bucket.slide_decks.id
+    workspace    = aws_s3_bucket.agent_workspace.id
+    key          = aws_s3_object.slide_runtime.key
+    hash         = data.archive_file.slide_runtime.output_sha256
+    minutes      = var.slide_builder_timeout_minutes
+    model        = var.media_builder_model
+    update_codex = file("${path.module}/runtime/update-media-codex.sh")
   }))
   depends_on = [aws_iam_role_policy.slide_builder]
 }

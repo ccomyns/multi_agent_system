@@ -28,6 +28,7 @@ zipfile.ZipFile(io.BytesIO(data)).extractall()
 for path in pathlib.Path.cwd().glob("reference-*.b64"):
     path.with_suffix(".png").write_bytes(base64.b64decode(path.read_text()))
 PYTHON
+${update_codex}
 if ! timeout 300 npm ci --no-audit --no-fund --ignore-scripts; then
   "$PY" -c 'from runner import Run; Run().finish(reason="Slide renderer installation failed.")'
   exit 1

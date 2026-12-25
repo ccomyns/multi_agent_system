@@ -139,6 +139,12 @@ variable "software_builder_orchestrator_model" {
   default     = "gpt-6-sol"
 }
 
+variable "media_builder_model" {
+  description = "Codex model used by Slide Builder and Videographer."
+  type        = string
+  default     = "gpt-6.3-astra"
+}
+
 variable "software_builder_subagent_model" {
   description = "Codex model used by software-builder research subagents."
   type        = string

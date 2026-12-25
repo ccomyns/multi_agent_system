@@ -11,6 +11,7 @@ const sections = [
     modules: [
       { href: "/software", label: "Data Miner" },
       { href: "/slides", label: "Slide Builder" },
+      { href: "/videos", label: "Videographer" },
     ],
   },
   {

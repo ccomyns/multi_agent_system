@@ -1,0 +1,31 @@
+# Videographer
+
+Open **Agents → Videographer** at `/videos`. Templates select an illustrated lecture, motion graphics, or short documentary. **New Video** accepts a brief and duration from 15 seconds to three minutes. Submitting a prompt starts a billable EC2 and Codex job. Keep this dashboard behind trusted access. Only trusted operators should submit prompts.
+
+## Deployment
+
+Review the Terraform plan in `infra` before applying. The definition in `videos.tf` uses the existing orchestrator AMI, network, shared jobs table and Codex SecureString. The shared workspace contains a digest-addressed runtime zip. The video library uses its own private, versioned S3 bucket and DynamoDB table. The launch template tracks its latest Terraform-managed version through the default version.
+
+After deployment, run `terraform -chdir=infra output -json videographer_admin_environment` from the repository root. Set those three values in the dashboard server environment alongside the existing region, job launcher credentials and jobs table. Restart the dashboard. Without these values the library and templates remain browsable and submission is disabled.
+
+## Worker lifecycle
+
+1. The dashboard reserves ACTIVE_JOB and the prompt record atomically. A concurrent agent blocks generation. The instance receives its job ID through tags.
+2. The bootstrap verifies the downloaded zip against the template digest. The runner installs FFmpeg and yt-dlp, reads the prompt from DynamoDB, installs the Videographer skill and starts Codex under the unprivileged multi-agent account. The sandbox has network access for sources and packages. The service denies access to the EC2 metadata IPv4 address. Treat the worker as trusted with the shared Codex session.
+3. Codex drafts a storyboard and renders locally. Manim, HyperFrames and Motion Canvas are installed on demand. The built-in HTML capture tool uses Playwright. The optional clip helper checks explicit CC BY metadata and requests video-only streams. Uploader authority and credit accuracy still require review.
+4. FFmpeg checks and normalizes the movie to a silent 720p H.264 MP4 with separate WebVTT narration and a poster. The worker can request two corrections. It verifies uploads under `videos/<job-id>/` before committing the catalog row, marking completion and releasing its slot in a single transaction. A failed upload may leave uncatalogued objects. The player supports byte ranges and separate caption downloads.
+5. The runner has a 60-minute budget. Shutdown is scheduled after 70 minutes as a safeguard and instance shutdown terminates the VM. Reopening the library or progress URL reconciles failed launches and stopped instances. Check cloud-init output on the worker while it is running for bootstrap failures.
+
+## Offline checks
+
+Run the following from the repository root with dashboard dependencies, Python with boto3, FFmpeg and ffprobe installed. These tests mock cloud operations and Codex. They do not launch EC2, query YouTube or verify live model authentication.
+
+```sh
+(cd admin && node --test tests/*.test.mjs && npm run typecheck)
+python3 -m unittest infra.tests.test_videographer
+terraform -chdir=infra validate
+```
+
+## Launch permission check
+
+After deployment, from `admin` with Node 24, run `node --env-file=.env.local scripts/check-video-launch.mjs`. This compares the default and latest template versions, then submits the dashboard launch parameters with `DryRun: true`. Only the EC2 DryRunOperation response counts as success. The check never reserves a job slot and cannot validate the worker's boot sequence or Codex credentials.
