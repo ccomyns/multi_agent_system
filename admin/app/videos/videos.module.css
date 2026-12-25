@@ -16,19 +16,11 @@
   margin-bottom: 18px;
 }
 .empty a,
-.progress,
 .watch article a {
   color: var(--blue);
   font-weight: 600;
   text-decoration: none;
   font-size: 14px;
-}
-.progress {
-  display: block;
-  padding: 18px;
-  background: var(--surface-blue);
-  border-radius: 12px;
-  margin-bottom: 20px;
 }
 .heading {
   font-size: 18px;

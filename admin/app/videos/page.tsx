@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { Clapperboard, LayoutTemplate, Play } from "lucide-react";
+import { Activity, Clapperboard, LayoutTemplate, Play } from "lucide-react";
 import { useEffect, useState } from "react";
 import { LibraryHeader } from "@/components/library-header";
 import library from "@/components/library.module.css";
@@ -16,7 +16,7 @@ const date = new Intl.DateTimeFormat("en-US", {
 });
 type Library = {
   configured: boolean;
-  activeId?: string;
+  activeId?: string | null;
   videos: Omit<Video, "sources">[];
 };
 
@@ -26,7 +26,11 @@ export default function VideoLibrary() {
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let refreshing = false;
     async function sync() {
+      if (refreshing) return;
+      refreshing = true;
+      clearTimeout(timer);
       let active = false;
       try {
         const res = await fetch("/api/videos", {
@@ -41,16 +45,21 @@ export default function VideoLibrary() {
       } catch {
         if (controller.signal.aborted) return;
         setError(true);
+      } finally {
+        refreshing = false;
       }
       if (!controller.signal.aborted)
         timer = setTimeout(sync, active ? 5000 : 30000);
     }
+    window.addEventListener("focus", sync);
     void sync();
     return () => {
+      window.removeEventListener("focus", sync);
       controller.abort();
       clearTimeout(timer);
     };
   }, []);
+  const activeId = data?.activeId;
   return (
     <main className={`app-shell ${library.main}`}>
       <div className={library.content}>
@@ -64,8 +73,10 @@ export default function VideoLibrary() {
               Templates
             </Link>
           }
-          href="/videos/new"
-          action="New Video"
+          href={activeId ? `/videos/jobs/${activeId}` : "/videos/new"}
+          action={activeId ? "View Active Run" : "New Video"}
+          actionIcon={activeId ? <Activity size={17} aria-hidden /> : undefined}
+          actionPending={!data && !error}
         />
         {error && (
           <p className={library.error} role="alert">
@@ -73,12 +84,10 @@ export default function VideoLibrary() {
           </p>
         )}
         {!data && !error && <p className={library.empty}>Loading videos…</p>}
-        {data?.activeId && (
-          <Link className={s.progress} href={"/videos/jobs/" + data.activeId}>
-            Generating video · View progress →
-          </Link>
+        {activeId && !data.videos.length && (
+          <p className={library.empty}>Your first video is in progress.</p>
         )}
-        {data && !data.videos.length && !data.activeId && (
+        {data && !data.videos.length && !activeId && (
           <section className={s.empty}>
             <Clapperboard size={34} strokeWidth={1.5} />
             <h2>

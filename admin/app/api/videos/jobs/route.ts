@@ -32,6 +32,7 @@ export async function POST(request: Request) {
     typeof input?.brief !== "string" ||
     !input.brief.trim() ||
     input.brief.length > 16000 ||
+    typeof input.narration !== "boolean" ||
     !durations.includes(input.seconds)
   )
     return failure("Check the prompt, template and video length.", 400);
@@ -60,6 +61,7 @@ export async function POST(request: Request) {
                 original_task: input.brief.trim(),
                 template: template.id,
                 seconds: input.seconds,
+                narration: input.narration,
                 type_of_job: "videographer",
                 status: "initializing",
                 created_at: now,

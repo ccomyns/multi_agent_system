@@ -6,6 +6,7 @@ import json
 import math
 import subprocess
 import sys
+import tempfile
 
 
 def require(condition, message):
@@ -58,14 +59,19 @@ def finalize(seconds):
     for name, limit in [("render.mp4", 500_000_000), ("video.json", 96000)]:
         path = Path(name)
         require(path.is_file() and not path.is_symlink() and path.stat().st_size <= limit, f"Invalid {name}")
-    info, captions = metadata(json.loads(Path("video.json").read_text()), seconds)
-    require(len(captions.encode()) <= 64000 and len(json.dumps(info).encode()) <= 48000, "Reduce metadata")
+    data = json.loads(Path("video.json").read_text())
     stream = probe("render.mp4")
+    duration = float(stream["duration"])
+    require(1 <= duration <= 360, "Invalid render duration")
+    # Keep extra footage and hold the last frame for any trailing captions.
+    seconds = math.ceil(max(seconds, duration, data["captions"][-1]["end"]))
+    require(seconds <= 360, "Excessive caption duration")
+    info, captions = metadata(data, seconds)
+    require(len(captions.encode()) <= 64000 and len(json.dumps(info).encode()) <= 48000, "Reduce metadata")
     require(stream["width"] >= 1280 and stream["width"] * 9 == stream["height"] * 16, "Render 16:9 at 720p or better")
-    require(abs(float(stream["duration"]) - seconds) < 0.25, "Render exactly the requested duration")
     ffmpeg = ["ffmpeg", "-nostdin", "-y", "-v", "error", "-xerror", "-protocol_whitelist", "file"]
-    subprocess.run(ffmpeg + ["-i", "render.mp4", "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
-                             "-map_chapters", "-1", "-vf", "scale=1280:720,setsar=1,fps=30", "-t", str(seconds),
+    subprocess.run(ffmpeg + ["-i", "render.mp4", "-map", "0:v:0", "-sn", "-dn", "-map_metadata", "-1",
+                             "-map_chapters", "-1", "-vf", f"scale=1280:720,setsar=1,fps=30,tpad=stop_mode=clone:stop_duration={seconds}", "-t", str(seconds),
                              "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "19",
                              "-maxrate", "8M", "-bufsize", "12M", "-pix_fmt", "yuv420p",
                              "-movflags", "+faststart", "film.mp4"], check=True)
@@ -78,5 +84,73 @@ def finalize(seconds):
     Path("result.json").write_text(json.dumps(info))
 
 
+def voice_timeline(cues, folder, track):
+    # 48 mono samples per millisecond. Count decoded samples, including any
+    # encoder padding the decoder retains, instead of estimating MP3 duration.
+    shift = 0
+    stretches = []
+    captions = []
+    for index, cue in enumerate(cues):
+        pcm = subprocess.check_output([
+            "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+            "-f", "mp3", "-i", folder / f"{index}.mp3", "-ac", "1", "-ar", "48000",
+            "-f", "s16le", "pipe:1",
+        ])
+        require(pcm, "Empty narration clip")
+        duration = math.ceil(len(pcm) / 96)
+        start, end = (round(cue[k] * 1000) for k in ("start", "end"))
+        at = start + shift
+        track.seek(at * 96)
+        track.write(pcm)
+        captions.append(dict(text=cue["text"], start=at / 1000, end=(at + duration) / 1000))
+        extra = duration - (end - start)
+        if extra > 0:
+            # Ramp the delay over this cue only. All later frames and cues
+            # move together, retaining the original gaps between scenes.
+            stretches.append(f"{extra}*clip((PTS*TB*1000-{start})/{end-start},0,1)")
+            shift += extra
+    return captions, stretches, shift
+
+
+def mix(seconds, folder):
+    cues = json.loads((folder / "timing.json").read_text())
+    info = json.loads(Path("result.json").read_text())
+    output = Path("voiced")
+    output.mkdir(exist_ok=True)
+    film = output / "film.mp4"
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = Path(tmp) / "voice.pcm"
+        with raw.open("wb") as track:
+            captions, stretches, shift = voice_timeline(cues, folder, track)
+            seconds = info["seconds"] + math.ceil(shift / 1000)
+            track.truncate(seconds * 48000 * 2)
+        args = ["ffmpeg", "-nostdin", "-y", "-v", "error", "-protocol_whitelist", "file",
+                "-i", "film.mp4", "-f", "s16le", "-ar", "48000", "-ac", "1", "-i", raw,
+                "-map", "0:v:0", "-map", "1:a:0"]
+        if stretches:
+            delay = "+".join(stretches)
+            args.extend(["-vf", f"setpts='PTS+({delay})/(1000*TB)',fps=30,"
+                         f"tpad=stop_mode=clone:stop_duration={seconds}",
+                         "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
+                         "-crf", "19", "-maxrate", "6M", "-bufsize", "12M"])
+        else:
+            args.extend(["-c:v", "copy"])
+        subprocess.run(args + ["-t", str(seconds), "-c:a", "aac", "-b:a", "128k",
+                               "-movflags", "+faststart", film], check=True)
+    audio = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,duration",
+        "-of", "json", film,
+    ]))["streams"][0]
+    require(audio["codec_name"] == "aac" and abs(float(audio["duration"]) - seconds) < 0.1, "Invalid narration")
+    require(abs(float(probe(film)["duration"]) - seconds) < 0.1, "Invalid retimed video")
+    require(film.stat().st_size <= 250_000_000, "Narrated video too large")
+    info, vtt = metadata(dict(info, captions=captions), seconds)
+    (output / "captions.vtt").write_text(vtt)
+    (output / "result.json").write_text(json.dumps(info))
+
+
 if __name__ == "__main__":
-    finalize(int(sys.argv[1]))
+    if sys.argv[2:3] == ["--mix"]:
+        mix(int(sys.argv[1]), Path(sys.argv[3]))
+    else:
+        finalize(int(sys.argv[1]))

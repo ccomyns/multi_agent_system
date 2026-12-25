@@ -19,6 +19,7 @@ export function Composer({
   const [brief, setBrief] = useState("");
   const [template, setTemplate] = useState(selected);
   const [seconds, setSeconds] = useState(30);
+  const [narration, setNarration] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function launch() {
@@ -28,7 +29,12 @@ export function Composer({
       const res = await fetch("/api/videos/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ brief: brief.trim(), template, seconds }),
+        body: JSON.stringify({
+          brief: brief.trim(),
+          template,
+          seconds,
+          narration,
+        }),
       });
       const value = await res.json();
       if (!res.ok) throw Error(value.error || "Launch failed.");
@@ -92,6 +98,14 @@ export function Composer({
                 ))}
               </select>
             </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={narration}
+                onChange={(e) => setNarration(e.target.checked)}
+              />
+              Voice narration
+            </label>
             <button
               className={styles.send}
               aria-label="Generate video on EC2"
@@ -102,8 +116,14 @@ export function Composer({
           </div>
         </form>
         <p className={styles.reference}>{templateFor(template)?.description}</p>
-        <p className={styles.reference}>720p MP4 · Timed captions · No audio</p>
         <p className={styles.reference}>
+          720p MP4 · Timed captions ·{" "}
+          {narration ? "ElevenLabs v4 Turbo" : "No audio"}
+        </p>
+        <p className={styles.reference}>
+          {configured &&
+            narration &&
+            "The narration script goes to ElevenLabs and uses credits. "}
           {configured
             ? "Send starts a billable EC2 and Codex job."
             : "Cloud rendering is not configured."}

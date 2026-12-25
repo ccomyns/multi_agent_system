@@ -30,7 +30,12 @@ import * as ec2 from "@aws-sdk/client-ec2";
 import * as dynamo from "@aws-sdk/client-dynamodb";
 import * as doc from "@aws-sdk/lib-dynamodb";
 
-const prompt = { brief: "Explain light", template: "lecture", seconds: 30 };
+const prompt = {
+  brief: "Explain light",
+  template: "lecture",
+  seconds: 30,
+  narration: true,
+};
 function launcher(fail) {
   const calls = [];
   async function send(command) {
@@ -81,6 +86,7 @@ test("reject invalid video requests before taking the job slot", async () => {
     { brief: " " },
     { template: "bad" },
     { seconds: 999 },
+    { narration: "false" },
     { brief: "a".repeat(16001) },
   ])
     assert.equal((await submit({ ...prompt, ...change })).status, 400);
@@ -100,6 +106,7 @@ test("one worker using the template default and a matching job tag", async () =>
   const [lock, job] = calls[0].input.TransactItems;
   assert.equal(lock.Put.Item.active_job_id, "JOB#" + id);
   assert.equal(job.Put.Item.original_task, prompt.brief);
+  assert.equal(job.Put.Item.narration, true);
   const run = calls[1].input;
   assert.equal(run.MaxCount, 1);
   assert.equal(run.LaunchTemplate.Version, "$Default");

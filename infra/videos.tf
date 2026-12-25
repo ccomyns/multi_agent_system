@@ -1,4 +1,5 @@
 locals {
+  voice_parameter   = "/${var.project_name}/videographer/elevenlabs-api-key"
   video_runtime_dir = "${path.module}/runtime/videographer"
   video_sources = {
     for name in ["runner.py", "finalize.py", "capture.cjs", "clips.py", "videographer/SKILL.md"] :
@@ -85,6 +86,7 @@ resource "aws_iam_role_policy" "videographer" {
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject"], Resource = "${aws_s3_bucket.videos.arn}/videos/*" },
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"], Resource = aws_dynamodb_table.jobs.arn },
       { Effect = "Allow", Action = ["dynamodb:PutItem"], Resource = aws_dynamodb_table.videos.arn },
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.voice_parameter}" },
       { Effect = "Allow", Action = ["ssm:GetParameter", "ssm:PutParameter"], Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.codex_auth_ssm_parameter_name}" }
     ]
   })
@@ -134,17 +136,18 @@ resource "aws_launch_template" "videographer" {
     }
   }
   user_data = base64encode(templatefile("${local.video_runtime_dir}/bootstrap.sh.tftpl", {
-    region       = var.aws_region
-    auth         = local.codex_auth_ssm_parameter_name
-    jobs         = aws_dynamodb_table.jobs.name
-    table        = aws_dynamodb_table.videos.name
-    bucket       = aws_s3_bucket.videos.id
-    workspace    = aws_s3_bucket.agent_workspace.id
-    key          = aws_s3_object.video_runtime.key
-    hash         = data.archive_file.video_runtime.output_sha256
-    minutes      = 60
-    model        = var.media_builder_model
-    update_codex = file("${path.module}/runtime/update-media-codex.sh")
+    region          = var.aws_region
+    voice_parameter = local.voice_parameter
+    auth            = local.codex_auth_ssm_parameter_name
+    jobs            = aws_dynamodb_table.jobs.name
+    table           = aws_dynamodb_table.videos.name
+    bucket          = aws_s3_bucket.videos.id
+    workspace       = aws_s3_bucket.agent_workspace.id
+    key             = aws_s3_object.video_runtime.key
+    hash            = data.archive_file.video_runtime.output_sha256
+    minutes         = 60
+    model           = var.media_builder_model
+    update_codex    = file("${path.module}/runtime/update-media-codex.sh")
   }))
   depends_on = [aws_iam_role_policy.videographer]
 }

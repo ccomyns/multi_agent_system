@@ -2,6 +2,8 @@
 import base64
 from datetime import datetime, timezone
 import hashlib
+import http.client
+import tempfile
 import json
 import os
 from pathlib import Path
@@ -49,6 +51,56 @@ def write(path, data):
     path.write_bytes(data)
     path.chmod(0o600)
     shutil.chown(path, user="multi-agent", group="multi-agent")
+
+
+class NarrationError(Exception):
+    """Only fixed, safe messages from this exception reach the dashboard."""
+
+
+def speech_script(data, seconds):
+    cues = data["captions"]
+    if not 1 <= len(cues) <= seconds // 3:
+        raise ValueError("Use at most one narration cue per three seconds on average.")
+    script = []
+    previous = 0
+    for cue in cues:
+        start, end = cue["start"], cue["end"]
+        text = " ".join(cue["text"].split())
+        if not (previous <= start < end <= 360 and 0 < len(text) <= 220):
+            raise ValueError("Check caption order and length.")
+        script.append({"text": text, "start": start, "end": end})
+        previous = end
+    if sum(len(c["text"]) for c in script) > seconds * 16:
+        raise ValueError("Reduce total narration to 16 characters per second on average.")
+    return script
+
+
+def synthesize(key, text):
+    # Fixed origin and no redirects. Never pass the credential to an agent or subprocess.
+    conn = http.client.HTTPSConnection("api.elevenlabs.io", timeout=45)
+    try:
+        conn.request("POST", "/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_44100_128",
+                     body=json.dumps({"text": text, "model_id": "eleven_v4_turbo"}),
+                     headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"})
+        res = conn.getresponse()
+        if res.status != 200:
+            try:
+                detail = json.loads(res.read(8192)).get("detail", {})
+            except (ValueError, AttributeError):
+                detail = {}
+            if isinstance(detail, dict) and detail.get("status") == "quota_exceeded":
+                raise NarrationError("ElevenLabs has insufficient credits for this narration.")
+            if res.status in (401, 403):
+                raise NarrationError("ElevenLabs denied speech generation. Check the key, plan and Text to Speech permission.")
+            raise NarrationError(f"ElevenLabs speech generation failed (HTTP {res.status}).")
+        audio = res.read(2_000_001)
+        if res.getheader("Content-Type", "").split(";")[0] != "audio/mpeg" or not 0 < len(audio) <= 2_000_000:
+            raise NarrationError("ElevenLabs returned an invalid audio track.")
+        return audio
+    except (OSError, http.client.HTTPException):
+        raise NarrationError("Could not reach ElevenLabs for narration.") from None
+    finally:
+        conn.close()
 
 
 class Run:
@@ -157,15 +209,41 @@ class Run:
           /opt/video/tools/bin/pip install --no-cache-dir 'yt-dlp==2026.12.12'
         """], check=True, timeout=540)
 
-    def publish(self, job):
+    def narrate(self, script, seconds):
+        self.phase("Generating ElevenLabs narration")
+        try:
+            key = self.ssm.get_parameter(Name=os.environ["VOICE_PARAMETER"], WithDecryption=True)["Parameter"]["Value"]
+        except Exception:
+            raise NarrationError("Could not load the ElevenLabs key from Parameter Store.") from None
+        # This directory is owned by the runner, outside the agent's writable tree.
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            folder = Path(tmp)
+            folder.chmod(0o755)
+            (folder / "timing.json").write_text(json.dumps(script))
+            (folder / "timing.json").chmod(0o644)
+            for index, cue in enumerate(script):
+                if self.deadline - time.monotonic() < 50:
+                    raise TimeoutError()
+                path = folder / f"{index}.mp3"
+                path.write_bytes(synthesize(key, cue["text"]))
+                path.chmod(0o644)
+            self.phase("Synchronizing voice narration and checking audio")
+            code, report = self.command(["/usr/bin/python3", "-I", str(ROOT / "finalize.py"), str(seconds),
+                                    "--mix", tmp], 420)
+            if code:
+                print(f"Narration mix exited {code}: {report}", flush=True)
+                raise NarrationError("Audio mixing failed.")
+
+    def publish(self, job, output):
         self.phase("Publishing video")
-        info = json.loads(read(WORK / "result.json", 48000))
+        info = json.loads(read(output / "result.json", 48000))
         prefix = f"videos/{self.id}/"
         for name, mime, limit in [("film.mp4", "video/mp4", 250_000_000),
                                   ("poster.jpg", "image/jpeg", 4_000_000),
                                   ("captions.vtt", "text/vtt", 64000),
                                   ("result.json", "application/json", 48000)]:
-            self.put(prefix + name, read(WORK / name, limit), mime)
+            source = WORK if name == "poster.jpg" else output
+            self.put(prefix + name, read(source / name, limit), mime)
         self.persist_auth()
         self.auth = None
         self.finish(dict(id=self.id, title=info["title"], seconds=info["seconds"],
@@ -194,8 +272,11 @@ class Run:
         seconds = int(job["seconds"])
         cmd = ["/usr/local/bin/codex", "exec", "--skip-git-repo-check", "--sandbox", "workspace-write",
                "--model", os.environ["MODEL"], "--"]
+        narration = job["narration"]
+        direction = ("ElevenLabs narration enabled. Write speakable, timed captions for voiceover."
+                     if narration else "Captions only. No voiceover.")
         brief = (f"Use $videographer. Produce a {seconds}-second film using the {job['template']} template. "
-                 f"User brief follows.\n{job['original_task']}")
+                 f"{direction} User brief follows.\n{job['original_task']}")
         feedback = ""
         for attempt in range(3):
             self.phase("Writing and composing the video" if not attempt else f"Revising the video · pass {attempt}")
@@ -205,7 +286,20 @@ class Run:
             self.phase("Checking the video, captions and credits")
             code, report = self.command(["/usr/bin/python3", "-I", str(ROOT / "finalize.py"), str(seconds)], 420)
             if not code:
-                self.publish(job)
+                output = WORK
+                if narration:
+                    try:
+                        script = speech_script(json.loads(read(WORK / "video.json", 96000)), seconds)
+                    except ValueError:
+                        self.phase("Narration exceeded the script budget. Publishing with captions only.")
+                    else:
+                        try:
+                            self.narrate(script, seconds)
+                            output = WORK / "voiced"
+                        except (NarrationError, TimeoutError, OSError) as error:
+                            reason = str(error) if isinstance(error, NarrationError) else "Narration unavailable."
+                            self.phase(reason + " Publishing with captions only.")
+                self.publish(job, output)
                 return
             feedback = "\nRepair your existing files and render again. Validation failed:\n" + report
         raise ValueError("Invalid video after corrections")
