@@ -214,3 +214,51 @@ test("a second revision inherits the original title and uses a fresh instance", 
   assert.equal(filmName(), "film.mp4");
   assert.equal(filmName(item.revision), "film_2.mp4");
 });
+
+test("library keeps the latest published cut across pages and separate same-title videos", async () => {
+  const original = { id: "original", title: "Artico", updatedAt: "2026-12-20" };
+  const parents = { "JOB#first": "original", "JOB#second": "first" };
+  const api = load("../app/api/videos/route.ts", {
+    "@aws-sdk/lib-dynamodb": {
+      GetCommand: doc.GetCommand,
+      async *paginateScan() {
+        yield {
+          Items: [
+            {
+              ...original,
+              id: "second",
+              revision: 2,
+              title: "Artico_2",
+              seconds: 54,
+              updatedAt: "2026-12-24",
+            },
+            original,
+          ],
+        };
+        yield {
+          Items: [
+            { ...original, id: "independent" },
+            { ...original, id: "first", revision: 1, title: "Artico_1" },
+          ],
+        };
+      },
+    },
+    "@/lib/video-store": {
+      configured: true,
+      activeVideoJob: async () => ({ job_id: "unfinished" }),
+      db: {
+        send: async ({ input }) => ({
+          Item: { parent_id: parents[input.Key.pk], original_title: "Artico" },
+        }),
+      },
+    },
+  });
+  const { videos, activeId } = await (await api.GET()).json();
+  assert.equal(activeId, "unfinished");
+  assert.deepEqual(
+    videos.map((video) => video.id),
+    ["second", "independent"],
+  );
+  assert.equal(videos[0].title, "Artico");
+  assert.equal(videos[0].seconds, 54);
+});
