@@ -49,7 +49,7 @@ export function ProjectManagement({ initialTab = "databases" }: { initialTab?: "
   const items = tab === "databases" ? databases.data?.databases : storage.data?.projects;
   const filtered = items?.filter((item) => item.name.toLowerCase().includes(search.toLowerCase()));
   return <ProjectFrame>
-    <header className="project-heading"><div><span className="eyebrow">Workspace</span><h1>Project Management</h1><p>Explore your databases and project file storage.</p></div></header>
+    <header className="project-heading"><div><span className="eyebrow">Workspace</span><h1>Projects</h1><p>Explore your databases and project file storage.</p></div></header>
     <div className="project-switch" aria-label="Project resources">
       <button aria-pressed={tab === "databases"} className={tab === "databases" ? "is-active" : ""} onClick={() => { setTab("databases"); setSearch(""); }}><Database size={17} />Databases</button>
       <button aria-pressed={tab === "storage"} className={tab === "storage" ? "is-active" : ""} onClick={() => { setTab("storage"); setSearch(""); }}><Folder size={17} />File Storage</button>

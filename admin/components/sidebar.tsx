@@ -22,7 +22,7 @@ const sections = [
     href: "/observability", label: "Observability", Icon: SquareActivity,
     modules: [
       { href: "/jobs/saved", label: "Saved Jobs" },
-      { href: "/projects", label: "Project Management" },
+      { href: "/projects", label: "Projects" },
       { href: "/observability/resources", label: "Resource Management" },
     ],
   },
