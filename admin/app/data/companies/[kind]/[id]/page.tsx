@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { companyPool } from "@/lib/shared-db";
 import { directories, isDirectory, label } from "@/lib/directories";
 import { profile } from "@/lib/company-search";
+import { Dashboard } from "./dashboard";
+import ui from "./dashboard.module.css";
 import library from "@/components/library.module.css";
 import styles from "../../../data.module.css";
 
@@ -81,7 +83,7 @@ export default async function CompanyPage({
   searchParams,
 }: {
   params: Promise<{ id: string; kind: string }>;
-  searchParams: Promise<{ q?: string; page?: string }>;
+  searchParams: Promise<{ q?: string; page?: string; tab?: string }>;
 }) {
   const { id, kind } = await params;
   if (!isDirectory(kind)) notFound();
@@ -104,12 +106,25 @@ export default async function CompanyPage({
             ["Status", "status", "status_confidence", "status_source", "status_evidence", "acquirer"],
           ]
         : [["Overview", "investment_firm_id", "firm_type", "website"]];
-  const { q, page } = await searchParams;
+  const { q, page, tab } = await searchParams;
+  const view = kind === "public" && (tab === "financials" || tab === "filings" || tab === "details")
+    ? tab : "overview";
+  const cik = String(company.cik ?? "").replace(/^CIK/i, "");
+  const visibleGroups = groups.filter(([title]) => {
+    if (view === "filings") return title === "Filings & identifiers";
+    if (view === "financials") return title === "Financials";
+    return true;
+  });
   const back = { pathname: `/data/companies/${kind}`, query: { ...(q && { q }), ...(page && { page }) } };
+  const pathname = `${back.pathname}/${encodeURIComponent(id)}`;
+  const viewUrl = (tab: string) => ({
+    pathname,
+    query: tab === "overview" ? back.query : { ...back.query, tab },
+  });
   return (
     <main className={`app-shell ${library.main}`}>
       <div className={library.content}>
-        <header className={library.header}>
+        <header className={kind === "public" ? ui.header : library.header}>
           <div className={library.heading}>
             <h1>{company.name}</h1>
             <p>
@@ -125,54 +140,78 @@ export default async function CompanyPage({
             {directories[kind]}
           </Link>
         </header>
-        <article className={styles.details}>
-          {company.description && <p>{company.description}</p>}
-          {groups.map(([title, ...keys]) => (
-            <section key={title}>
-              <h2>{title}</h2>
-              <dl>
-                {keys.map((key) => (
-                  <div key={key}>
-                    <dt>{fieldName(key)}</dt>
-                    <dd>
-                      {key === "website" && company[key] && /^https?:\/\//i.test(company[key]) ? (
-                        <a href={company[key]} rel="noreferrer" target="_blank">
-                          {company[key]}
-                        </a>
-                      ) : company[key] && ["status", "status_source", "firm_type"].includes(key) ? (
-                        label(company[key])
-                      ) : (
-                        (company[key] ?? "—")
-                      )}
-                    </dd>
-                  </div>
+        {kind === "public" && (
+          <nav className={ui.tabs} aria-label="Company views">
+            {["Overview", "Financials", "Filings", "Details"].map((name) => (
+              <Link key={name} href={viewUrl(name.toLowerCase())}
+                aria-current={view === name.toLowerCase() ? "page" : undefined}>
+                {name}
+              </Link>
+            ))}
+          </nav>
+        )}
+        {kind === "public" && view === "overview" ? (
+          <Dashboard company={company} viewUrl={viewUrl} />
+        ) : (
+          <article className={styles.details}>
+            {view === "overview" && company.description && <p>{company.description}</p>}
+            {visibleGroups.map(([title, ...keys]) => (
+              <section key={title}>
+                <h2>{title}</h2>
+                <dl>
+                  {keys.map((key) => (
+                    <div key={key}>
+                      <dt>{fieldName(key)}</dt>
+                      <dd>
+                        {key === "website" && company[key] && /^https?:\/\//i.test(company[key]) ? (
+                          <a href={company[key]} rel="noreferrer" target="_blank">
+                            {company[key]}
+                          </a>
+                        ) : company[key] && ["status", "status_source", "firm_type"].includes(key) ? (
+                          label(company[key])
+                        ) : (
+                          (company[key] ?? "—")
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                {view === "filings" && /^\d{1,10}$/.test(cik) && (
+                  <a
+                    className={styles.relationship}
+                    href={`https://www.sec.gov/edgar/browse/?CIK=${cik}&owner=exclude`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    View all filings on SEC EDGAR ↗
+                  </a>
+                )}
+              </section>
+            ))}
+            {(view === "overview" || view === "details") && (related.length > 0 || kind === "firms") && (
+              <section>
+                <h2>
+                  {kind === "firms" ? "Portfolio companies" : "Investment firms"} ({related.length})
+                </h2>
+                {related.map((row) => (
+                  <Link
+                    className={styles.relationship}
+                    prefetch={false}
+                    key={row.id}
+                    href={`/data/companies/${row.kind}/${encodeURIComponent(row.id)}`}
+                  >
+                    <strong>{row.name}</strong>
+                    <small>
+                      {[row.kind !== "firms" && label(row.kind), row.years, row.tentative && "Name-only match"]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </Link>
                 ))}
-              </dl>
-            </section>
-          ))}
-          {(related.length > 0 || kind === "firms") && (
-            <section>
-              <h2>
-                {kind === "firms" ? "Portfolio companies" : "Investment firms"} ({related.length})
-              </h2>
-              {related.map((row) => (
-                <Link
-                  className={styles.relationship}
-                  prefetch={false}
-                  key={row.id}
-                  href={`/data/companies/${row.kind}/${encodeURIComponent(row.id)}`}
-                >
-                  <strong>{row.name}</strong>
-                  <small>
-                    {[row.kind !== "firms" && label(row.kind), row.years, row.tentative && "Name-only match"]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                </Link>
-              ))}
-            </section>
-          )}
-        </article>
+              </section>
+            )}
+          </article>
+        )}
       </div>
     </main>
   );
