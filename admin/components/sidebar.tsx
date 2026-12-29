@@ -16,7 +16,7 @@ const sections = [
   },
   {
     href: "/data", label: "Data", Icon: Database,
-    modules: [{ href: "/data", label: "Overview" }],
+    modules: [{ href: "/data", label: "Data Lake" }],
   },
   {
     href: "/observability", label: "Observability", Icon: SquareActivity,
