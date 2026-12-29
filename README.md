@@ -1,7 +1,7 @@
 # Multi-Agent Software Builder
 
-The admin console opens the website library at `/software`. Select **New project**
-to open the builder at `/software/new`. Choose or create a GitHub repository
+The admin console opens the website library at `/software`. Select **New Project**
+at `/software/new`, then **Data Miner** to open the builder. Choose or create a GitHub repository
 and S3 project, optionally select a managed PostgreSQL database, then submit
 the task and system prompts. A launch starts a billable EC2 instance.
 

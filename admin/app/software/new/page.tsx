@@ -35,6 +35,7 @@ import {
 import { jobDetailHref, requestJobLaunch } from "@/lib/jobs";
 import { useJobs } from "@/lib/use-jobs";
 
+import { DataCleaner, ProjectChooser } from "./project-chooser";
 import { websiteTemplates } from "../templates";
 
 interface PendingRepository {
@@ -59,11 +60,19 @@ function responseError(value: unknown, fallback: string) {
 }
 
 export default function SoftwareBuilderPage() {
-  return <Suspense><SoftwareBuilderForm /></Suspense>;
+  return <Suspense><NewProject /></Suspense>;
 }
 
-function SoftwareBuilderForm() {
-  const templateId = useSearchParams().get("template");
+function NewProject() {
+  const params = useSearchParams();
+  const pipeline = params.get("pipeline");
+  const templateId = params.get("template");
+  if (pipeline === "cleaner") return <DataCleaner />;
+  if (pipeline === "miner" || templateId) return <SoftwareBuilderForm templateId={templateId} />;
+  return <ProjectChooser />;
+}
+
+function SoftwareBuilderForm({ templateId }: { templateId: string | null }) {
   const router = useRouter();
   const [idea, setIdea] = useState(() =>
     websiteTemplates.find(template => template.id === templateId)?.idea ?? ""

@@ -86,7 +86,7 @@ export default function WebsiteLibrary() {
     <div className="app-shell app-layout">
       <main className={styles.main}>
         <div className={styles.content}>
-          <LibraryHeader title="Data Mining Library" item="website" count={sites?.length}
+          <LibraryHeader title="Data Engineering Library" item="website" count={sites?.length}
             templates={websiteTemplates} href="/software/new" action="New Project" />
           {error && <p role="alert" className={styles.error}>Couldn’t refresh the library. <button onClick={() => setRetry(retry + 1)}>Retry</button></p>}
           <div className={styles.grid} aria-busy={!sites && !error}>
