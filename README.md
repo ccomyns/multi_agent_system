@@ -5,6 +5,41 @@ at `/software/new`, then **Data Miner** to open the builder. Choose or create a 
 and S3 project, optionally select a managed PostgreSQL database, then submit
 the task and system prompts. A launch starts a billable EC2 instance.
 
+## Data Cleaner
+
+Select **Data Cleaner** under **New Project** for the SEC acquisition workflow.
+Both submission and paid dispatch default to off. The [operator guide](cleaner/README.md)
+covers the scoped MCP tools, deployment inputs, limits and verification results.
+
+For a no-cloud run, install the local dependencies once using Python 3.11 as
+a non-root user. The demo creates a temporary PostgreSQL cluster and local files.
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r cleaner/requirements-local.txt
+```
+
+Run **`.venv/bin/python -m cleaner.demo`** from the repository root. Expect four
+successful stages and `Recipe · 2025-04-14 · 69.64% · USD 58.8M cash · USD 87.6M net`.
+The model responses are recorded fixture data. No AWS or model credentials are used.
+
+To try the same demo in the admin console, start both processes from the same shell
+with the following temporary settings. Use an unused admin port. Stop the preview
+when done. All preview data is disposable.
+
+```bash
+export CLEANER_TOKEN="$(.venv/bin/python -c 'import secrets;print(secrets.token_urlsafe(32))')"
+export CLEANER_URL=http://127.0.0.1:8674
+.venv/bin/python -m cleaner.preview &
+preview_pid=$!
+(cd admin && npm run dev -- --hostname 127.0.0.1 --port 3764)
+kill -TERM "$preview_pid"
+```
+
+Open [Data Cleaner](http://127.0.0.1:3764/software/new?pipeline=cleaner), select
+`raw/sec-filings`, and choose **Run demo**. The run URL survives a browser reload.
+The rest of the admin console still uses its normal configuration.
+
 ## Architecture
 
 The Next.js server validates the selection and writes the job, repository

@@ -1,0 +1,6 @@
+**
+!cleaner/
+!cleaner/*.py
+!cleaner/scripts/
+!cleaner/scripts/*.py
+!cleaner/requirements.txt

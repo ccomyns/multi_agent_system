@@ -64,7 +64,7 @@ dialog.picker {
   height: min(320px, 80dvh);
   padding: 14px;
 }
-.picker button {
+.picker div button {
   display: grid;
   place-items: center;
   margin-left: auto;
@@ -74,4 +74,21 @@ dialog.picker {
   border-radius: 50%;
   background: var(--surface-muted);
 }
-.picker button:hover { background: var(--blue-soft); }
+.picker div button:hover { background: var(--blue-soft); }
+.cleaner { padding: clamp(14px, 3vw, 24px); overflow-wrap: anywhere; }
+.cleaner h2, .picker h2 { font-size: 18px; letter-spacing: -.02em; }
+.cleaner p, .picker p { margin: 14px 0; color: #575f6a; line-height: 1.5; }
+.cleaner p[role=alert] { color: #9c3024; }
+.cleaner textarea { margin-top: 16px; }
+.cleaner > div { flex-wrap: wrap; justify-content: space-between; }
+.cleaner button:last-child { background: var(--rail-background); color: white; }
+.cleaner button:disabled { opacity: .55; cursor: default; }
+.cleaner ol { list-style: none; padding: 0; margin: 18px 0; }
+.cleaner li { display: flex; justify-content: space-between; border-bottom: 1px solid #e1e2e6; padding: 12px 0; }
+.cleaner strong { font-size: 13px; color: var(--rail-background); }
+.cleaner details { margin: 18px 0; }
+.cleaner pre { max-height: 32vh; overflow: auto; padding: 12px; background: #fafafa; }
+.deal { margin: 18px 0; padding: 16px; border-radius: 14px; background: var(--surface-blue); }
+.deal dl { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.deal dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.deal summary { cursor: pointer; }
