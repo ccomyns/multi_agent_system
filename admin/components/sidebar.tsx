@@ -23,6 +23,7 @@ const sections = [
     modules: [
       { href: "/jobs/saved", label: "Saved Jobs" },
       { href: "/projects", label: "Projects" },
+      { href: "/observability/cleaner", label: "Data Cleaner" },
       { href: "/observability/resources", label: "Resource Management" },
     ],
   },

@@ -19,6 +19,23 @@ python3.11 -m venv .venv
 .venv/bin/python -m pip install -r cleaner/requirements-local.txt
 ```
 
+### SEC Test and live progress
+
+With the prepared 100-document SEC sample under `tmp/sec-ingest`, run
+`npm --prefix admin run cleaner:sec-test` from the repository root. This starts
+a local service for the test and configures the admin server. After reboot,
+run the same command again. Start the admin app with `npm --prefix admin run dev`
+if needed. Choose **Data Cleaner → SEC Test**. The monitor opens automatically.
+Reopen a run from **Observability → Data Cleaner**.
+
+This local run uses four CPU processes for parsing and rules for extraction.
+Findings require manual review. For paid Mistral Nemo Flex extraction, see
+[OpenRouter setup](cleaner/README.md#mistral-nemo-setup).
+See the [monitor guide](cleaner/README.md#sec-test-and-observability) for
+input files, timing, storage and cloud telemetry.
+
+### Four-document fixture demo
+
 Run **`.venv/bin/python -m cleaner.demo`** from the repository root. Expect four
 successful stages and `Recipe · 2025-04-14 · 69.64% · USD 58.8M cash · USD 87.6M net`.
 The model responses are recorded fixture data. No AWS or model credentials are used.

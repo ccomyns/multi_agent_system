@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Invalid request origin." }, { status: 403 });
   }
   const body = await request.json().catch(() => null);
-  if (!["sources", "run", "progress", "stop"].includes(body?.action) ||
+  if (!["sources", "runs", "run", "progress", "stop"].includes(body?.action) ||
       JSON.stringify(body).length > 4096) {
     return Response.json({ error: "Invalid cleaner request." }, { status: 400 });
   }
@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
       const message = response.status === 409 ? (await response.json()).error : "Cleaner request rejected.";
       return Response.json({ error: message }, { status: response.status });
     }
-    return Response.json(await response.json());
+    return Response.json(await response.json(), { headers: { "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ error: "Cleaner service unavailable." }, { status: 502 });
   }
