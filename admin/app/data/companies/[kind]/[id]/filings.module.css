@@ -1,0 +1,50 @@
+.filings header, .row > div, .filings button, .filings a {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.filings header {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.filings header h2 { margin: 0; }
+.filings select, .filings button {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+.filings select {
+  background: white;
+  border: 1px solid var(--border);
+  color: var(--text-strong);
+}
+.filings button {
+  border: none;
+  background: var(--blue-soft);
+  color: var(--blue-strong);
+}
+.filings button:hover { text-decoration: underline; }
+.row {
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+.row a {
+  color: var(--blue-strong);
+  font-weight: 600;
+  gap: 2px;
+}
+.row button { margin-left: auto; }
+.row code {
+  display: block;
+  margin-top: 6px;
+  color: #536781;
+  line-height: 1.5;
+  font-size: 12px;
+  user-select: all;
+}
+.row span { color: #38604d; font-size: 13px; }

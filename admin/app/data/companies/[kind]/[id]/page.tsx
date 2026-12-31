@@ -3,8 +3,9 @@ import { ArrowLeft } from "lucide-react";
 import { notFound } from "next/navigation";
 import { companyPool } from "@/lib/shared-db";
 import { directories, isDirectory, label } from "@/lib/directories";
-import { profile } from "@/lib/company-search";
+import { companyFilings, profile } from "@/lib/company-search";
 import { Dashboard } from "./dashboard";
+import { Filings } from "./filings";
 import ui from "./dashboard.module.css";
 import library from "@/components/library.module.css";
 import styles from "../../../data.module.css";
@@ -109,6 +110,7 @@ export default async function CompanyPage({
   const { q, page, tab } = await searchParams;
   const view = kind === "public" && (tab === "financials" || tab === "filings" || tab === "details")
     ? tab : "overview";
+  const filings = view === "filings" ? await companyFilings(companyPool(), id) : null;
   const cik = String(company.cik ?? "").replace(/^CIK/i, "");
   const visibleGroups = groups.filter(([title]) => {
     if (view === "filings") return title === "Filings & identifiers";
@@ -155,6 +157,7 @@ export default async function CompanyPage({
         ) : (
           <article className={styles.details}>
             {view === "overview" && company.description && <p>{company.description}</p>}
+            {filings && <Filings filings={filings} />}
             {visibleGroups.map(([title, ...keys]) => (
               <section key={title}>
                 <h2>{title}</h2>
