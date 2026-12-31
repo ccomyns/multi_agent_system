@@ -104,3 +104,22 @@ export async function profile(db: Database, kind: Directory, id: string) {
   );
   return { company, related: related.rows };
 }
+
+export type CompanyFiling = {
+  accession_number: string;
+  form_type: string;
+  filing_date: string;
+  source_url: string;
+  s3_path: string;
+};
+
+export async function companyFilings(db: Database, companyId: string) {
+  const { rows } = await db.query<CompanyFiling>(
+    `SELECT accession_number, form_type, filing_date::text, source_url, s3_path
+     FROM public.company_sec_filings AS f
+     WHERE company_id = $1
+     ORDER BY f.filing_date DESC, accession_number DESC`,
+    [companyId],
+  );
+  return rows;
+}

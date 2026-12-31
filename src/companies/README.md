@@ -82,3 +82,41 @@ The importer creates the schema, tables and reader in one transaction.
 It preserves the August 2024 snapshot date, stores missing fields as NULL
 and retains full NCCS descriptions. The dashboard limits the preview to
 eight lines. The import fails if the schema or role already exists.
+
+## Archived SEC filings
+
+Install `sec-filings.sql` once as the owner of the centralized `shared_data`
+database after the companies import. Set a unique password for the new
+`sec_filing_ingest` login through an administrator session. Supply it only to
+the sync process as `SEC_FILING_INGEST_PASSWORD`. The admin app continues to use
+`company_reader`.
+
+Run the following with Node 24 from the repository root with
+`SHARED_DATA_HOST`, `POSTGRESQL_CA_BUNDLE_PATH`, `SHARED_DATA_BUCKET` and the
+ingestion password in the environment. The bucket must match the downloader.
+
+```sh
+node src/companies/sec-filings.js /path/to/transfer-directory --watch
+```
+
+The directory contains the SEC HTML downloader's `transfer.sqlite` and
+`status.json`. The sync reads only completed upload receipts, including
+late retries. It polls every 30 seconds and finishes after a final pass on
+COMPLETE, STOPPED or REVIEW_REQUIRED. After a reboot, resume the downloader
+and relaunch the sync against the same directory. Omit `--watch` for a single
+pass. Replaying the same immutable receipts is safe. Check the process logs
+for write errors such as missing company CIKs. The sync retries a failed
+batch on the next poll.
+
+Each accession has one record in `public.sec_filings`. The indexed
+`public.sec_filing_companies` table links that record to every registrant
+matched by company CIK. The admin Filings tab reads the joined view.
+Use the stored version ID with the bucket and key for a version-specific
+S3 request. The full S3 URI is a locator and grants no access.
+
+```sql
+SELECT form_type, filing_date, accession_number, s3_path, s3_version_id
+FROM public.company_sec_filings
+WHERE company_id = $1
+ORDER BY filing_date DESC, accession_number DESC;
+```

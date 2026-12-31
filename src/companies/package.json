@@ -10,6 +10,6 @@
     "@electric-sql/pglite": "^0.6.3"
   },
   "scripts": {
-    "test": "node --test companies.test.js"
+    "test": "node --test companies.test.js sec-filings.test.js"
   }
 }
