@@ -30,13 +30,19 @@ class SubagentTerminationInfrastructureTests(unittest.TestCase):
         self.assertIn('resource "aws_lambda_permission" "global_memory_termination_requests"', lambda_tf)
         self.assertIn('resource "aws_cloudwatch_event_rule" "subagent_terminated"', lambda_tf)
 
-    def test_subagent_image_version_is_bumped_for_request_publisher(self) -> None:
+    def test_agent_image_versions_pin_current_codex(self) -> None:
         variables_tf = (INFRA_ROOT / "variables.tf").read_text(encoding="utf-8")
         agent_block = variables_tf.split('variable "agent_image_version"', 1)[1].split(
             "variable ", 1
         )[0]
 
-        self.assertIn('default     = "1.1.6"', agent_block)
+        self.assertIn('default     = "1.1.7"', agent_block)
+        for variable, version in (
+            ("codex_cli_version", "0.180.0"),
+            ("software_builder_orchestrator_image_version", "1.0.5"),
+        ):
+            block = variables_tf.split(f'variable "{variable}"', 1)[1].split("variable ", 1)[0]
+            self.assertIn(f'default     = "{version}"', block)
 
     def test_agent_core_runs_duckdb_installer_with_bash(self) -> None:
         images_tf = (INFRA_ROOT / "images.tf").read_text(encoding="utf-8")

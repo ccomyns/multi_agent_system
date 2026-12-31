@@ -154,11 +154,11 @@ variable "software_builder_subagent_model" {
 variable "codex_cli_version" {
   description = "Exact Codex CLI version baked into orchestrator and subagent AMIs."
   type        = string
-  default     = "0.156.1"
+  default     = "0.180.0"
 
   validation {
     condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.codex_cli_version))
-    error_message = "codex_cli_version must be an exact semantic version such as 0.156.1."
+    error_message = "codex_cli_version must be an exact semantic version such as 0.180.0."
   }
 }
 
@@ -176,7 +176,7 @@ variable "subagent_ttl_seconds" {
 variable "agent_image_version" {
   description = "Semantic version assigned to shared Image Builder components and the software subagent base recipe. Increment this only for baked dependency or downloader changes."
   type        = string
-  default     = "1.1.6"
+  default     = "1.1.7"
 
   validation {
     condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.agent_image_version))
@@ -187,7 +187,7 @@ variable "agent_image_version" {
 variable "software_builder_orchestrator_image_version" {
   description = "Semantic version assigned to the independently built software-builder base AMI and its dependency component. Runner-only changes do not require incrementing it."
   type        = string
-  default     = "1.0.4"
+  default     = "1.0.5"
 
   validation {
     condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.software_builder_orchestrator_image_version))
