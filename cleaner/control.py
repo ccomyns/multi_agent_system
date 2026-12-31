@@ -5,8 +5,10 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 from .contracts import digest
+from .openrouter import PROFILE, TemporaryError
 from .planning import STAGES
 from .queue import one, transition
+from .telemetry import monitor
 from .worker import perform
 
 
@@ -42,13 +44,16 @@ def local_worker(service, bootstrap, processes):
         service.complete(*lease, digest(data))
 
 
-def start_local(service):
+def allocations(service, provider):
     workers = []
     with service.db() as db:
-        for w in db.execute("""select w.id from worker_allocations w join processing_executions e on e.id=w.execution
-   where e.state in ('PROFILING','QUEUED','RUNNING') and w.provider='local' and w.state in ('INTENT','ACTIVE')
+        for w in db.execute(
+            """select w.id from worker_allocations w join processing_executions e on e.id=w.execution
+   where e.state in ('PROFILING','QUEUED','RUNNING') and w.provider=%s and w.state in ('INTENT','ACTIVE')
    and not exists(select 1 from processing_shards where worker=w.id and state='RUNNING')
-   limit 8 for update of w skip locked""").fetchall():
+   limit 8 for update of w skip locked""",
+            (provider,),
+        ).fetchall():
             token = secrets.token_urlsafe(32)
             db.execute(
                 "update worker_allocations set state='ACTIVE',bootstrap=%s,session=null,started=coalesce(started,now()) where id=%s",
@@ -59,6 +64,71 @@ def start_local(service):
                 ("launch/" + w["id"],),
             )
             workers.append(token)
+    return workers
+
+
+def inference_worker(service, bootstrap, infer):
+    token = service.register(bootstrap)
+    while True:
+        task = service.claim(token)
+        if task["action"] != "WORK":
+            return
+        lease = (token, task["n"], task["generation"])
+        if task["kind"] != "responses" or task["profile"] != PROFILE:
+            service.lease(*lease, "fail", reason="code")
+            return
+
+        def send(req, lease=lease):
+            # A revoked or expired lease must not start another paid request.
+            service.lease(*lease, "heartbeat")
+            return infer(req)
+
+        def report(usage, lease=lease):
+            service.lease(*lease, "usage", receipt=usage)
+
+        try:
+            items, key, _ = service.objects(*lease)
+            data = perform(task, items, service.store.get, send, report)
+            service.store.put(key, data)
+            service.complete(*lease, digest(data))
+        except TemporaryError:
+            service.lease(*lease, "fail", reason="transient")
+            return
+        except ValueError:
+            service.lease(*lease, "fail", reason="malformed")
+            return
+
+
+class InferencePool:
+    """Run bounded inference consumers outside the scheduler thread."""
+
+    def __init__(self, client):
+        self.client = client
+        self.pool = ThreadPoolExecutor(max_workers=8)
+        self.pending = []
+
+    def poll(self, service):
+        if self.pending and not all(f.done() for f in self.pending):
+            return
+        for future in self.pending:
+            try:
+                future.result()
+            except Exception as exc:  # noqa: BLE001 - leave lost leases for recovery
+                logging.getLogger(__name__).warning(
+                    "Inference stopped: %s", type(exc).__name__
+                )
+        self.pending = [
+            self.pool.submit(inference_worker, service, bootstrap, self.client)
+            for bootstrap in allocations(service, "openrouter")
+        ]
+
+    def close(self):
+        self.pool.shutdown()
+        self.client.close()
+
+
+def start_local(service):
+    workers = allocations(service, "local")
     if not workers:
         return
     with (
@@ -79,20 +149,31 @@ def cleanup(service):
     with service.db() as db:
         db.execute("""update worker_allocations w set state='STOPPED',session=null,bootstrap=null,ended=now()
    from processing_executions e where e.id=w.execution and e.state not in ('PROFILING','QUEUED','RUNNING')
-   and (w.provider='local' or w.state='INTENT') and w.state!='STOPPED'""")
+   and (w.provider in ('local','openrouter') or w.state='INTENT') and w.state!='STOPPED'""")
         db.execute("""update outbox set delivered=now() where operation='cleanup' and delivered is null and not exists
    (select 1 from worker_allocations w where w.execution=outbox.execution and state!='STOPPED')""")
-        db.execute("""update processing_executions e set reserved=0,spent=coalesce((plan->>'overhead_usd')::numeric,0)+coalesce(
+        db.execute("""update processing_executions e set reserved=0,spent=coalesce((plan->>'overhead_usd')::numeric,0)
+   + case when plan ? 'api_reserve_usd' and exists (
+       select 1 from shard_attempts a where a.execution=e.id and a.receipt is null)
+     then (plan->>'api_reserve_usd')::numeric
+     else coalesce((select sum((p.receipt->'usage'->>'cost_usd')::numeric) from processing_shards p where p.execution=e.id),0) end
+   +coalesce(
    (select sum(extract(epoch from ended-started)*rate/3600) from worker_allocations w where w.execution=e.id),0)
    where reserved>0 and exists(select 1 from outbox o where o.execution=e.id and operation='cleanup' and delivered is not null)""")
 
 
-def workflow(service, job, request, source=None, instructions="", cancel=False):
+def workflow(
+    service, job, request, source=None, instructions="", cancel=False, sec_test=False
+):
     from .service import revision
 
     with service.db() as db:
         if source is not None:
             rev = revision(db, job, source)
+            if sec_test and (
+                source != "raw/sec-pilot" or rev["lineage"]["documents"] != 100
+            ):
+                raise ValueError("SEC Test requires the registered 100-document pilot")
             if rev["kind"] != "source" or len(instructions) > 2000:
                 raise ValueError("Invalid workflow")
             db.execute(
@@ -124,6 +205,7 @@ def workflow_status(service, row):
         if row["current_id"]
         else {"state": "PLANNING"}
     )
+    info.update(monitor(service, row))
     if row["error"]:
         info.update(state="FAILED", error=row["error"])
     if row["cancelled"] and info["state"] not in ("FAILED", "CANCELLED"):
@@ -153,8 +235,10 @@ def advance(service):
             "input": name + list(STAGES)[i - 1] if i else row["source"],
             "output": name + kind,
         }
+        if row["source"] == "raw/sec-pilot":
+            args["constraints"] = {"optimization": "speed"}
         if i == 2:
-            args.update(model="extraction-small", instructions=row["instructions"])
+            args["instructions"] = row["instructions"]
         if i:
             args["revision"] = service.status(job, row["current_id"])["revision"]
         else:
@@ -183,7 +267,7 @@ def advance(service):
             service.cancel(job, result["execution_id"])
 
 
-def tick(service, cloud=None, reaper_only=False):
+def tick(service, cloud=None, reaper_only=False, *, inference=None):
     service.reap()
     cleanup(service)
     if cloud:
@@ -207,6 +291,8 @@ def tick(service, cloud=None, reaper_only=False):
     for e in pending:
         try:
             if e["state"] == "PLANNING":
+                if e["spec"]["profile"] == PROFILE and inference is None:
+                    raise ValueError("OpenRouter dispatch is disabled")
                 service.schedule(e, e["policy"])
             else:
                 service.publish(e)
@@ -230,5 +316,7 @@ def tick(service, cloud=None, reaper_only=False):
             logging.getLogger(__name__).error(
                 "Cleaner retry execution=%s class=%s", e["id"], type(exc).__name__
             )
+    if inference:
+        inference.poll(service)
     start_local(service)
     cleanup(service)

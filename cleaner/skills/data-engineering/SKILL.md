@@ -16,8 +16,8 @@ zero if costs or deadlines are at risk.
 
 1. submit_cpu_job with scripts/parse_sec.py from raw/sec-filings to parsed/sec-filings/v1.
 2. submit_cpu_job with scripts/find_acquisition_passages.py from parsed/sec-filings/v1 to candidates.
-3. submit_gpu_job with scripts/extract_acquisitions.py from candidates to inference-output,
-   model extraction-small and approved max_cost_usd. Reuse candidates across prompt changes.
+3. submit_inference_job with scripts/extract_acquisitions.py from candidates to inference-output,
+   with an approved max_cost_usd. The service fixes Mistral Nemo Flex and owns the credentials. Never request a key or provide routing options. Reuse candidates across prompt changes.
 4. submit_cpu_job with scripts/validate_acquisitions.py from inference-output to validated-acquisitions.
    Reuse responses when changing validation. Resolve review rows and conflicting evidence first.
 

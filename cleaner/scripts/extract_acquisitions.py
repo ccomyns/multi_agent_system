@@ -47,3 +47,37 @@ def recorded(req):
             ]
         }
     ).model_dump(mode="json")
+
+
+def local_review(req):
+    """Find explicit acquisition statements for manual review in the CPU-only SEC test."""
+    import re
+
+    events = []
+    for line in req["messages"][1]["content"].splitlines():
+        block = re.match(r"^\[(b\d+)\] ", line)
+        if not block:
+            continue
+        for match in re.finditer(
+            r"\b(?:acquired|completed the acquisition of) (?:all (?:of )?the (?:outstanding )?shares of )?"
+            r"([A-Z][\w&'-]*(?: [A-Z][\w&'-]*){0,7},? (?:Inc\.|LLC|Ltd\.|Corporation|Corp\.))(?=[\s,.()]|$)",
+            line,
+        ):
+            events.append(
+                {
+                    "acquirer": None,
+                    "target": match[1],
+                    "status": "historical",
+                    "signed": None,
+                    "closed": None,
+                    "ownership": None,
+                    "cash_paid": None,
+                    "net_consideration": None,
+                    "amount": None,
+                    "currency": None,
+                    "amount_basis": None,
+                    "evidence": [block[1]],
+                    "deal_reference": None,
+                }
+            )
+    return {"events": events}

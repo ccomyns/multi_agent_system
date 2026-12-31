@@ -41,7 +41,6 @@ class Submission(Strict):
     output: str
     revision: int | None = Field(default=None, gt=0)
     constraints: Constraints = Field(default_factory=Constraints)
-    model: str | None = None
     instructions: str = Field(default="", max_length=2000)
     _paths = field_validator("script", "input", "output")(path)
 
@@ -79,38 +78,17 @@ class Source(Strict):
     sha256: str
 
 
-class Profile(Strict):
-    model: str
-    revision: str = Field(pattern="^[0-9a-f]{40}$")
-    tokenizer: str = Field(pattern="^[0-9a-f]{40}$")
-    image: str = Field(pattern=r"^[\w.:/-]+@sha256:[a-f0-9]{64}$")
-    precision: Literal["bfloat16", "float16"]
-    context: int = Field(gt=0)
-    output: int = Field(gt=0)
-    license: str = Field(min_length=1)
-    cards: list[str] = Field(min_length=1)
-    locations: list[str] = Field(min_length=1)
-    min_gib: float = Field(gt=0)
-    disk: int = Field(gt=0)
-    storage_hourly: float = Field(ge=0)
-    cuda: str = Field(pattern=r"^\d+\.\d+$")
-    prefill: float = Field(gt=0)
-    decode: float = Field(gt=0)
-
-
 class CloudPolicy(Strict):
     provider: Literal["cloud"]
     paid: bool = False
-    external_gpu: bool = False
+    external_inference: bool = False
     image: str = Field(pattern=r"^[\w.:/-]+@sha256:[a-f0-9]{64}$")
     cpu_rate: float = Field(gt=0)
-    gpu_rate: float = Field(gt=0)
     budget: float = Field(gt=0)
     transfer_per_gb: float = Field(ge=0)
     workers: int = Field(ge=1, le=32)
     timeout: int = Field(ge=180, le=3600)
     targets: list[str] = Field(default_factory=list)
-    profile: Profile | None = None
 
 
 class Metrics(Strict):
@@ -133,6 +111,13 @@ class InferenceRow(Strict):
     attempt: int = Field(ge=1)
     latency: float = Field(ge=0)
     error: None
+
+
+class Usage(Strict):
+    requests: int = Field(gt=0, le=10**8)
+    input_tokens: int = Field(ge=0, le=10**13)
+    output_tokens: int = Field(ge=0, le=10**13)
+    seconds: float = Field(gt=0, le=86400)
 
 
 class Attempt(Strict):

@@ -42,7 +42,6 @@ def stage(
     script,
     input,
     output,
-    model,
     constraints,
     revision,
     instructions,
@@ -64,7 +63,6 @@ def stage(
         "input": input,
         "output": output,
         "revision": revision,
-        "model": model,
         "instructions": instructions,
         "constraints": (constraints or Constraints()).model_dump(),
     }
@@ -120,7 +118,6 @@ def submit_cpu_job(
         script,
         input,
         output,
-        None,
         constraints,
         revision,
         "",
@@ -129,23 +126,21 @@ def submit_cpu_job(
 
 
 @mcp.tool()
-def submit_gpu_job(
+def submit_inference_job(
     script: str,
     input: str,
     output: str,
-    model: str,
     constraints: Constraints | None = None,
     revision: int | None = None,
     instructions: str = "",
     invocation: str | None = None,
 ) -> dict:
-    """Prepare requests and schedule approved inference after budget admission."""
+    """Extract structured events with the fixed Mistral Nemo policy. Supply instructions only."""
     return stage(
-        "submit_gpu_job",
+        "submit_inference_job",
         script,
         input,
         output,
-        model,
         constraints,
         revision,
         instructions,
@@ -158,7 +153,6 @@ def estimate_job_cost(
     script: str,
     input: str,
     output: str,
-    model: str | None = None,
     constraints: Constraints | None = None,
     revision: int | None = None,
     instructions: str = "",
@@ -169,7 +163,6 @@ def estimate_job_cost(
         script,
         input,
         output,
-        model,
         constraints,
         revision,
         instructions,

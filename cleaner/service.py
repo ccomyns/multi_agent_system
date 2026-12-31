@@ -4,7 +4,8 @@ import json
 import secrets
 
 from .contracts import Attempt, InferenceRow, Source, Submission, digest, encode, path
-from .planning import FAKE, STAGES, bundle, inventory, plan, resolve
+from .openrouter import PROFILE, cost, prompt_bound
+from .planning import FAKE, SEC_LOCAL, STAGES, bundle, inventory, plan, resolve
 from .queue import J, Queue, event, one, transition
 from .scripts.validate_acquisitions import reduce_events
 from .storage import parquet, read_rows
@@ -14,7 +15,6 @@ LOCAL = {
     "workers": 4,
     "timeout": 1800,
     "cpu_rate": 0,
-    "gpu_rate": 0,
     "budget": 5,
     "platform_budget": 20,
     "image": "local",
@@ -84,10 +84,11 @@ class Cleaner(Queue):
         with self.db() as db:
             rev = one(
                 db,
-                "insert into dataset_revisions(job,name,kind,manifest,lineage,public_sec) values(%s,%s,'source',%s,'{}',%s) returning id",
+                "insert into dataset_revisions(job,name,kind,manifest,lineage,public_sec) values(%s,%s,'source',%s,%s,%s) returning id",
                 job,
                 name,
                 J(ref),
+                J({"documents": len(files)}),
                 public_sec,
             )["id"]
             db.execute(
@@ -99,13 +100,12 @@ class Cleaner(Queue):
     def submit(self, job, key, args, dry=False, staged=None):
         req = Submission.model_validate(args)
         kind = resolve(req.script)
-        gpu = kind == "responses"
-        if (
-            gpu != (req.model is not None)
-            or req.output == req.input
-            or req.output.split("/")[0] in ("raw", "cleaned", "jobs")
+        if req.output == req.input or req.output.split("/")[0] in (
+            "raw",
+            "cleaned",
+            "jobs",
         ):
-            raise ValueError("Invalid output or model")
+            raise ValueError("Invalid output")
         if not key or len(key) > 180:
             raise ValueError("Invocation required")
         code = bundle(kind)
@@ -129,14 +129,17 @@ class Cleaner(Queue):
                 raise ValueError("Wrong input schema")
             local = policy["provider"] == "local"
             profile = None
-            if gpu:
-                if req.model != "extraction-small":
-                    raise ValueError("Unapproved model")
-                if not local and not (
-                    source["public_sec"] and policy.get("external_gpu")
-                ):
-                    raise ValueError("External inference disabled")
-                profile = FAKE if local else policy["profile"]
+            if kind == "responses":
+                if local and not policy.get("external_inference"):
+                    profile = SEC_LOCAL if policy.get("sec_test") else FAKE
+                else:
+                    if not (
+                        source["public_sec"]
+                        and policy.get("external_inference")
+                        and policy.get("paid")
+                    ):
+                        raise ValueError("External inference disabled")
+                    profile = PROFILE
             if not local and not dry and not policy.get("paid"):
                 raise ValueError("Paid dispatch disabled")
             spec = {
@@ -144,7 +147,7 @@ class Cleaner(Queue):
                 "kind": kind,
                 "code": digest(code),
                 "profile": profile,
-                "image": profile["image"] if gpu and not local else policy["image"],
+                "image": policy["image"],
                 "constraints": request["constraints"],
             }
             if not dry:
@@ -217,17 +220,17 @@ class Cleaner(Queue):
 
     def prepare(self, source, spec, policy, e):
         items = self.load(source["manifest"])["files"]
+        prompt_tokens = 0
         if spec["kind"] == "responses":
             prepared = []
             profile = spec["profile"]
-            tokenize = None
-            if items and profile != FAKE:
-                from .providers import tokenizer
-
-                tokenize = tokenizer(profile)
+            external = profile == PROFILE
+            if not external and profile not in (FAKE, SEC_LOCAL):
+                raise ValueError("Invalid inference policy")
+            token_bound = 0
+            request_count = 0
             for item in items:
                 requests = []
-                seconds = 0
                 for c in read_rows(self.store.get(item)):
                     req = next(
                         STAGES["responses"][1].process(
@@ -238,24 +241,35 @@ class Cleaner(Queue):
                             },
                         )
                     )
-                    count = (
-                        tokenize(req["messages"])
-                        if tokenize
-                        else len(encode(req["messages"]).split())
-                    )
-                    if count + req["cap"] > profile["context"]:
+                    count = len(encode(req["messages"]).split())
+                    bound = prompt_bound(req["messages"]) if external else count
+                    if bound + req["cap"] > profile["context"]:
                         raise ValueError("Context overflow")
-                    seconds += count / profile.get("prefill", 500) + req[
-                        "cap"
-                    ] / profile.get("decode", 50)
+                    prompt_tokens += count
+                    token_bound += bound
+                    request_count += 1
                     requests.append(req)
-                data = encode(requests)
-                ref = (
-                    self.store.put(f"{prefix(e)}/manifests/{digest(data)}.json", data)
-                    if e
-                    else {"key": digest(data), "size": len(data), "version": "dry"}
-                )
-                prepared.append(dict(**ref, seconds=seconds, evidence=item))
+                if not requests:
+                    continue
+                # Limit replay exposure on lease loss and distribute large input files.
+                width = 16 if external else len(requests)
+                for offset in range(0, len(requests), width):
+                    chunk = requests[offset : offset + width]
+                    data = encode(chunk)
+                    ref = (
+                        self.store.put(
+                            f"{prefix(e)}/manifests/{digest(data)}.json", data
+                        )
+                        if e
+                        else {"key": digest(data), "size": len(data), "version": "dry"}
+                    )
+                    prepared.append(
+                        dict(
+                            **ref,
+                            seconds=len(chunk) * (2 if external else 0.01),
+                            evidence=item,
+                        )
+                    )
             items = prepared
         _, initial = plan(items, spec, policy)
         with self.db() as db:
@@ -263,7 +277,21 @@ class Cleaner(Queue):
                 """select avg((metrics->>'bytes')::float / greatest(.01,(metrics->>'elapsed')::float)) as rate from benchmark_samples b join processing_executions e on b.execution=e.id where e.job=%s and signature=%s""",
                 (source["job"], initial["signature"]),
             ).fetchone()
-        return plan(items, spec, policy, sample["rate"])
+        groups, details = plan(items, spec, policy, sample["rate"])
+        if spec["kind"] == "responses":
+            details["prompt_tokens"] = prompt_tokens
+            details["requests"] = request_count
+            if external:
+                # Each lease gets at most three attempts including lost leases.
+                outputs = request_count * profile["output"]
+                reserve = 3 * cost(token_bound, outputs)
+                details["api_reserve_usd"] = reserve
+                details["reserve_usd"] += reserve
+                details["estimate_usd"] += cost(prompt_tokens, outputs)
+                details["allowed"] &= details["reserve_usd"] <= min(
+                    policy["budget"], spec["constraints"]["max_cost_usd"]
+                )
+        return groups, details
 
     def schedule(self, e, policy):
         with self.db() as db:
@@ -303,7 +331,10 @@ class Cleaner(Queue):
         shards = []
         for n, g in enumerate(samples + groups, start=-len(samples)):
             ref = self.store.put(f"{prefix(e)}/manifests/shard{n}.json", encode(g))
-            shards.append((eid, n, J(ref), sum(i["size"] for i in g)))
+            units = (
+                sum(i["rows"] for i in g) if spec["kind"] == "candidates" else len(g)
+            )
+            shards.append((eid, n, J(ref), units, sum(i["size"] for i in g)))
         with self.db() as db:
             db.execute("select pg_advisory_xact_lock(437210)")
             if (
@@ -328,7 +359,7 @@ class Cleaner(Queue):
                 raise ValueError("Budget unavailable")
             with db.cursor() as cur:
                 cur.executemany(
-                    "insert into processing_shards(execution,n,manifest,weight) values(%s,%s,%s,%s)",
+                    "insert into processing_shards(execution,n,manifest,units,weight) values(%s,%s,%s,%s,%s)",
                     shards,
                 )
             db.execute(
@@ -343,10 +374,10 @@ class Cleaner(Queue):
             for _ in range(details["workers"]):
                 wid = "cleaner-" + secrets.token_hex(16)
                 provider = (
-                    "local"
+                    "openrouter"
+                    if spec["profile"] == PROFILE
+                    else "local"
                     if policy["provider"] == "local"
-                    else "runpod"
-                    if spec["kind"] == "responses"
                     else "batch"
                 )
                 db.execute(
@@ -426,6 +457,17 @@ class Cleaner(Queue):
             "rows": len(rows),
             "covered": len(expected),
         }
+        if kind == "responses":
+            receipt["usage"] = {
+                "requests": len(rows),
+                "input_tokens": sum(r["input_tokens"] for r in rows),
+                "output_tokens": sum(r["output_tokens"] for r in rows),
+                "seconds": sum(r["latency"] for r in rows),
+            }
+            if e["spec"]["profile"] == PROFILE:
+                receipt["usage"]["cost_usd"] = cost(
+                    receipt["usage"]["input_tokens"], receipt["usage"]["output_tokens"]
+                )
         return self.lease(token, n, generation, "complete", receipt)
 
     def publish(self, e):
@@ -572,8 +614,7 @@ class Cleaner(Queue):
             ).fetchall()
             utilization = one(
                 db,
-                """select coalesce(sum(extract(epoch from coalesce(ended,now())-started)*rate/3600),0)::float as cost,
-            count(*) filter(where state='CAPACITY_WAIT') as waiting from worker_allocations where execution=%s""",
+                """select coalesce(sum(extract(epoch from coalesce(ended,now())-started)*rate/3600),0)::float as cost from worker_allocations where execution=%s""",
                 eid,
             )
             progress = one(
@@ -603,7 +644,6 @@ class Cleaner(Queue):
             peak_rss=progress["peak"],
             throughput_bytes_s=speed,
             eta_seconds=(total - done) / speed / max(remaining, 1) if speed else None,
-            capacity_wait=utilization["waiting"],
             accrued_compute_usd=utilization["cost"],
             retries=sum(max(0, int(c["attempts"]) - c["n"]) for c in counts),
             revision=e["output_id"] if r["manifest"] else None,

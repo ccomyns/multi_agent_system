@@ -2,6 +2,7 @@ from math import ceil
 from pathlib import Path
 
 from .contracts import digest
+from .openrouter import PROFILE
 from .scripts import (
     extract_acquisitions,
     find_acquisition_passages,
@@ -23,6 +24,9 @@ FAKE = {
     "tokenizer": "whitespace-v1",
     "precision": "fake",
 }
+
+
+SEC_LOCAL = dict(FAKE, revision="sec-rules-1", precision="cpu")
 
 
 def bundle(kind):
@@ -77,23 +81,32 @@ def pack(items, rate):
 
 
 def plan(items, spec, policy, rate=None):
-    gpu = spec["kind"] == "responses"
+    api = spec["profile"] == PROFILE
     limit = spec["constraints"]
     throughput = rate or MIB
     groups = pack(items, throughput)
+    # Keep the SEC pilot responsive, with one observable filing per lease.
+    if api or (
+        spec["kind"] == "parsed"
+        and spec["request"]["input"] == "raw/sec-pilot"
+        and len(items) == 100
+    ):
+        groups = [[item] for group in groups for item in group]
     seconds = sum(
         i.get("seconds", i.get("expanded", i["size"]) / throughput + 0.02)
         for i in items
     )
-    startup = 300 if gpu else 60
+    startup = 0 if api else 60
     target = limit["target_duration_minutes"] * 60
-    cap = min(len(groups), 1 if gpu else policy["workers"])
+    cap = min(len(groups), policy["workers"], 4 if api else 32)
     workers = min(cap, max(1, ceil(seconds / max(1, target - startup))))
+    if api:
+        workers = min(cap, max(workers, ceil(seconds / policy["timeout"])))
     if limit["optimization"] == "speed":
         workers = cap
-    if limit["optimization"] == "cost" and not gpu:
+    if limit["optimization"] == "cost" and not api:
         workers = min(1, cap)
-    hourly = policy["gpu_rate" if gpu else "cpu_rate"]
+    hourly = 0 if api else policy["cpu_rate"]
     overhead = (
         sum(i["size"] for i in items) / 1024**3 * policy.get("transfer_per_gb", 0)
     )
@@ -114,7 +127,9 @@ def plan(items, spec, policy, rate=None):
         "reserve_usd": reservation,
         "overhead_usd": overhead,
         "confidence": "sampled" if rate else "low",
-        "assumptions": "1 vCPU / 4 GiB or one approved GPU; 120s shutdown reserve",
+        "assumptions": "Mistral Nemo Flex, estimated 2s per request, up to 3 attempts"
+        if api
+        else "1 vCPU / 4 GiB with 120s shutdown reserve",
         "allowed": max(estimate, reservation)
         <= min(policy["budget"], limit["max_cost_usd"])
         and seconds <= workers * policy["timeout"],

@@ -5,13 +5,7 @@ import os
 import re
 import secrets
 
-import httpx
-
-from .contracts import Response, digest
-
-
-class Capacity(Exception):
-    pass
+from .contracts import digest
 
 
 class Rejected(Exception):
@@ -22,172 +16,6 @@ def pinned(image):
     if not re.fullmatch(r"[\w.:/-]+@sha256:[a-f0-9]{64}", image):
         raise ValueError("Pin image digest")
     return image
-
-
-def tokenizer(profile):
-    from transformers import AutoTokenizer
-
-    if not all(
-        re.fullmatch("[0-9a-f]{40}", profile[k]) for k in ("revision", "tokenizer")
-    ):
-        raise ValueError("Pin model commit")
-    t = AutoTokenizer.from_pretrained(
-        profile["model"],
-        revision=profile["tokenizer"],
-        local_files_only=True,
-        trust_remote_code=False,
-    )
-    return lambda m: len(
-        t.apply_chat_template(m, tokenize=True, add_generation_prompt=True)
-    )
-
-
-class VLLM:
-    def __init__(self, profile):
-        import torch
-        from vllm import LLM, SamplingParams
-        from vllm.sampling_params import StructuredOutputsParams
-
-        if (
-            torch.cuda.get_device_properties(0).total_memory
-            < profile["min_gib"] * 1024**3
-        ):
-            raise ValueError("GPU memory")
-        self.model = LLM(
-            model=profile["model"],
-            revision=profile["revision"],
-            tokenizer_revision=profile["tokenizer"],
-            dtype=profile["precision"],
-            max_model_len=profile["context"],
-            trust_remote_code=False,
-            disable_log_stats=True,
-        )
-        self.params = SamplingParams(
-            temperature=0,
-            max_tokens=profile["output"],
-            structured_outputs=StructuredOutputsParams(
-                json=Response.model_json_schema()
-            ),
-        )
-
-    def __call__(self, req):
-        (ans,) = self.model.chat(
-            req["messages"], sampling_params=self.params, use_tqdm=False
-        )
-        item = ans.outputs[0]
-        return (
-            Response.model_validate_json(item.text).model_dump(mode="json"),
-            [len(ans.prompt_token_ids), len(item.token_ids)],
-            item.finish_reason,
-        )
-
-
-class RunPod:
-    def __init__(self, token, client=None):
-        self.http = client or httpx.Client(
-            base_url="https://api.runpod.io/v2/",
-            headers={"Authorization": "Bearer " + token},
-            timeout=20,
-        )
-
-    def find(self, name):
-        cursor = None
-        while True:
-            data = (
-                self.http.get("pods", params={"cursor": cursor} if cursor else {})
-                .raise_for_status()
-                .json()
-            )
-            for p in data["pods"]:
-                if p["name"] == name:
-                    return p["id"]
-            cursor = data["pagination"]["nextCursor"]
-            if not cursor:
-                return None
-
-    def launch(self, w, env):
-        p = w["spec"]["profile"]
-        try:
-            stock = self.catalog(p)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in (401, 403, 422):
-                raise Rejected() from exc
-            raise Capacity() from exc
-        except httpx.TransportError as exc:
-            raise Capacity() from exc
-        return self.place(stock, w, env, p)
-
-    def catalog(self, p):
-        return (
-            self.http.get(
-                "catalog/gpus",
-                params={"include": "AVAILABILITY", "minCudaVersion": p["cuda"]},
-            )
-            .raise_for_status()
-            .json()
-        )
-
-    def place(self, stock, w, env, p):
-        offers = []
-        for g in stock["gpus"]:
-            rate = (g.get("price") or {}).get("secure")
-            if (
-                not rate
-                or not g["secure"]
-                or g["id"] not in p["cards"]
-                or g["memory"] < p["min_gib"]
-                or rate + p["storage_hourly"] > float(w["rate"])
-            ):
-                continue
-            for dc in g.get("dataCenters") or []:
-                if dc["id"] in p["locations"] and dc["availability"] in (
-                    "HIGH",
-                    "MEDIUM",
-                    "LOW",
-                ):
-                    offers.append((rate, g["id"], dc["id"]))
-        for rate, gpu, dc in sorted(offers)[:3]:
-            result = self.http.post(
-                "pods",
-                json={
-                    "name": w["id"],
-                    "image": pinned(p["image"]),
-                    "gpu": {"id": gpu, "count": 1, "minCudaVersion": p["cuda"]},
-                    "cloud": "SECURE",
-                    "dataCenterIds": [dc],
-                    "disk": p["disk"],
-                    "ports": [],
-                    "env": env,
-                },
-            )
-            if result.status_code == 400 and re.search(
-                "stock|capacity|unavailable|no available", result.text, re.IGNORECASE
-            ):
-                continue
-            if result.status_code == 429:
-                raise Capacity()
-            if 400 <= result.status_code < 500:
-                raise Rejected()
-            pod = result.raise_for_status().json()
-            if pod.get("cost", rate) + p["storage_hourly"] > float(w["rate"]):
-                if self.stop(pod["id"]):
-                    raise Rejected()
-                raise RuntimeError("Price exceeded after provisioning")
-            return pod["id"]
-        raise Capacity()
-
-    def alive(self, ext):
-        r = self.http.get("pods/" + ext)
-        if r.status_code == 404:
-            return False
-        r.raise_for_status()
-        return True
-
-    def stop(self, ext):
-        r = self.http.delete("pods/" + ext)
-        if r.status_code != 404:
-            r.raise_for_status()
-        return not self.alive(ext)
 
 
 class Batch:
@@ -246,7 +74,7 @@ class Cloud:
     w.started<now()-interval '120 seconds' as old,
     coalesce(w.heartbeat,w.started)<now()-interval '10 minutes' as dead
     from worker_allocations w join processing_executions e on e.id=w.execution
-    where w.state!='STOPPED' and provider!='local' order by w.deadline""").fetchall()
+    where w.state!='STOPPED' and provider='batch' order by w.deadline""").fetchall()
         for w in rows:
             try:
                 self.recover(c, w, reaper_only)
@@ -289,13 +117,6 @@ class Cloud:
                 ext = provider.launch(
                     w, {"CLEANER_BROKER": self.broker, "CLEANER_BOOTSTRAP": bootstrap}
                 )
-            except Capacity:
-                with c.db() as db:
-                    db.execute(
-                        "update worker_allocations set state='CAPACITY_WAIT',bootstrap=null,started=now() where id=%s",
-                        (wid,),
-                    )
-                return
             except Rejected:
                 with c.db() as db:
                     if (
@@ -312,14 +133,6 @@ class Cloud:
                         (wid,),
                     )
                 return
-        elif w["state"] == "CAPACITY_WAIT":
-            if drain or w["old"]:
-                with c.db() as db:
-                    db.execute(
-                        "update worker_allocations set state=%s,started=null where id=%s and state='CAPACITY_WAIT'",
-                        ("STOPPED" if drain else "INTENT", wid),
-                    )
-            return
         elif not ext:
             ext = provider.find(wid)
             if not ext:
@@ -391,11 +204,6 @@ def configured_cloud():
             os.environ["CLEANER_DEFINITION"],
             os.environ["CLEANER_IMAGE"],
         )
-    if os.getenv("CLEANER_RUNPOD_SECRET"):
-        secret = boto3.client("secretsmanager").get_secret_value(
-            SecretId=os.environ["CLEANER_RUNPOD_SECRET"]
-        )["SecretString"]
-        providers["runpod"] = RunPod(secret)
     return (
         Cloud(
             providers,

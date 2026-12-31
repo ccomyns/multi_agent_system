@@ -85,8 +85,6 @@ class Queue:
     def job(self, tenant, project, owner, objective, policy):
         if policy["provider"] != "local":
             policy = CloudPolicy.model_validate(policy).model_dump()
-            if policy["external_gpu"] and not policy["profile"]:
-                raise ValueError("Missing approved GPU profile")
         with self.db() as db:
             return one(
                 db,
@@ -114,7 +112,7 @@ class Queue:
         with self.db() as db:
             one(
                 db,
-                """update worker_allocations set bootstrap=null,session=%s,expires=clock_timestamp()+interval '5 minutes',heartbeat=now()
+                """update worker_allocations set bootstrap=null,session=%s,registered=coalesce(registered,clock_timestamp()),expires=clock_timestamp()+interval '5 minutes',heartbeat=now()
     where bootstrap=%s and state in ('STARTING','ACTIVE') and deadline>clock_timestamp() returning id""",
                 digest(session),
                 digest(token),
@@ -189,7 +187,16 @@ class Queue:
                 raise ValueError("Lease revoked")
             if action == "objects":
                 return s["manifest"], attempt_key(e, n, generation), e
-            if action == "heartbeat":
+            if action == "usage":
+                if e["kind"] != "responses" or n < 0:
+                    raise ValueError("Usage requires an inference lease")
+                db.execute(
+                    """update shard_attempts set usage=%s
+                    where execution=%s and n=%s and generation=%s and worker=%s
+                    and (usage is null or (usage->>'requests')::int < %s)""",
+                    (J(receipt), *p, receipt["requests"]),
+                )
+            elif action == "heartbeat":
                 one(
                     db,
                     "update processing_shards set expiry=clock_timestamp()+interval '180 seconds' where execution=%s and n=%s and expiry>clock_timestamp() returning n",

@@ -8,7 +8,6 @@ variable "cleaner" {
     broker_url         = string
     data_root          = string
     db_secret_arn      = string
-    runpod_secret_arn  = optional(string)
     alert_topic_arn    = string
     max_vcpus          = optional(number, 4)
     retention_days     = optional(number, 14)
@@ -106,7 +105,7 @@ resource "aws_batch_job_definition" "cleaner" {
   })
 }
 locals {
-  cleaner_environment = { for k, v in local.cleaner : k => merge({
+  cleaner_environment = { for k, v in local.cleaner : k => {
     CLEANER_QUEUE      = aws_batch_job_queue.cleaner[k].arn
     CLEANER_DEFINITION = aws_batch_job_definition.cleaner[k].arn
     CLEANER_IMAGE      = v.worker_image
@@ -114,9 +113,9 @@ locals {
     CLEANER_ROOT       = v.data_root
     CLEANER_BUCKET     = aws_s3_bucket.shared_data.bucket
     CLEANER_BROKER     = v.broker_url
-  }, v.runpod_secret_arn == null ? {} : { CLEANER_RUNPOD_SECRET = v.runpod_secret_arn }) }
+  } }
   cleaner_management = { for k, v in local.cleaner : k => [
-    { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = compact([v.db_secret_arn, v.runpod_secret_arn]) },
+    { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [v.db_secret_arn] },
     { Effect = "Allow", Action = ["batch:ListJobs", "batch:DescribeJobs"], Resource = "*" },
     { Effect = "Allow", Action = ["batch:TerminateJob"], Resource = "arn:aws:batch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:job/*", Condition = { StringEquals = { "aws:ResourceTag/Cleaner" = local.cleaner_name } } }
   ] }
@@ -125,6 +124,7 @@ resource "aws_iam_role_policy" "cleaner_control" {
   for_each = local.cleaner
   role     = aws_iam_role.cleaner["control"].id
   policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.cleaner_management[each.key], [
+    { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/financial-research-agents/cleaner/openrouter-api-key" },
     { Effect = "Allow", Action = ["batch:SubmitJob"], Resource = [aws_batch_job_queue.cleaner[each.key].arn, aws_batch_job_definition.cleaner[each.key].arn] },
     { Effect = "Allow", Action = ["iam:PassRole"], Resource = [aws_iam_role.cleaner["execution"].arn, aws_iam_role.cleaner["application"].arn], Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } } },
     { Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "${aws_s3_bucket.shared_data.arn}/${each.value.data_root}/*", Condition = { Bool = { "aws:SecureTransport" = "true" } } },

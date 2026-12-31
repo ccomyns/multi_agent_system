@@ -7,8 +7,10 @@ import time
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 
-from .contracts import digest
+from .contracts import Usage, digest
 from .control import workflow
+from .planning import resolve
+from .telemetry import stages
 
 
 def app_for(service, grants, enabled=False):
@@ -58,6 +60,9 @@ def app_for(service, grants, enabled=False):
             return service.store.authorize(
                 [{k: v for k, v in i.items() if k != "evidence"} for i in items], key
             )
+        if action == "usage":
+            usage = Usage.model_validate(body["usage"])
+            return service.lease(*lease, action, receipt=usage.model_dump())
         if action == "complete":
             return service.complete(*lease, body["sha256"])
         if action in ("heartbeat", "fail"):
@@ -81,26 +86,48 @@ def app_for(service, grants, enabled=False):
                     (job,),
                 ).fetchall()
             return {"job": job, "active": active, "datasets": sources}
+        if action == "runs":
+            with service.db() as db:
+                return db.execute(
+                    """select f.request,f.source,f.stage,e.created,
+                    (r.lineage->>'documents')::int documents,
+                    case when f.error is not null then 'FAILED'
+                         when f.cancelled and (c.id is null or c.state='SUCCEEDED') then 'CANCELLED'
+                         when f.stage<4 and c.state='SUCCEEDED' then 'ADVANCING'
+                         else coalesce(c.state,'PLANNING') end state
+                    from workflows f
+                    join dataset_revisions r on r.id=f.source_revision and r.job=f.job
+                    left join processing_executions e on e.job=f.job
+                        and e.invocation='workflow/' || f.request || '/0'
+                    left join processing_executions c on c.job=f.job and c.id=f.current_id
+                    where f.job=%s order by e.created desc nulls first, f.request limit 50""",
+                    (job,),
+                ).fetchall()
         if action == "sources":
             with service.db() as db:
                 sources = db.execute(
-                    "select a.name,a.revision from aliases a join dataset_revisions r on r.id=a.revision where a.job=%s and kind='source' order by name",
+                    "select a.name,a.revision,(r.lineage->>'documents')::int as documents from aliases a join dataset_revisions r on r.id=a.revision where a.job=%s and kind='source' order by name",
                     (job,),
                 ).fetchall()
-                local = db.execute(
-                    "select policy->>'provider'='local' as local from cleaning_jobs where id=%s",
+                settings = db.execute(
+                    "select policy->>'provider'='local' as local, policy @> '{\"external_inference\":true}' as external_inference from cleaning_jobs where id=%s",
                     (job,),
-                ).fetchone()["local"]
-            return {"sources": sources, "enabled": enabled, "local": local}
+                ).fetchone()
+            return {"sources": sources, "enabled": enabled, **settings}
         if action in ("run", "progress", "stop"):
             key = body["request"]
-            if not re.fullmatch("[a-zA-Z0-9-]{1,64}", key):
+            if not isinstance(key, str) or not re.fullmatch("[a-zA-Z0-9-]{1,64}", key):
                 raise ValueError("Invalid workflow")
             if action == "run":
                 if not enabled:
                     raise HTTPException(403)
                 return workflow(
-                    service, job, key, body["source"], body.get("instructions", "")
+                    service,
+                    job,
+                    key,
+                    body["source"],
+                    body.get("instructions", ""),
+                    sec_test=body.get("sec_test") is True,
                 )
             info = workflow(service, job, key, cancel=action == "stop")
             if info["done"] and info["state"] == "SUCCEEDED":
@@ -120,7 +147,10 @@ def app_for(service, grants, enabled=False):
             eid = int(body["execution_id"])
             if action == "cancel_job":
                 service.cancel(job, eid)
-            return service.status(job, eid)
+            info = service.status(job, eid)
+            with service.db() as db:
+                info["telemetry"] = stages(db, job, [eid])[0]
+            return info
         if action == "events":
             with service.db() as db:
                 return db.execute(
@@ -136,13 +166,13 @@ def app_for(service, grants, enabled=False):
                     (body["execution_id"], job),
                 )
             return {"ok": True}
-        if action in ("submit_gpu_job", "submit_cpu_job", "estimate_job_cost"):
+        if action in ("submit_inference_job", "submit_cpu_job", "estimate_job_cost"):
             dry = action == "estimate_job_cost"
             if not dry and not enabled:
                 raise HTTPException(403)
             args = body["args"]
-            if not dry and (action == "submit_gpu_job") != (
-                args.get("model") is not None
+            if not dry and (action == "submit_inference_job") != (
+                resolve(args["script"]) == "responses"
             ):
                 raise ValueError("Wrong tool")
             return service.submit(

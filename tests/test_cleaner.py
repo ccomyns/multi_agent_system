@@ -105,6 +105,198 @@ class Durable(unittest.TestCase):
             self.c.register(t)
         return session
 
+    def test_workflow_monitor(self):
+        from cleaner.control import tick, workflow
+
+        with self.assertRaisesRegex(ValueError, "100-document"):
+            workflow(self.c, self.job, "wrong", "raw/sec-filings", sec_test=True)
+        run = workflow(self.c, self.job, "first", "raw/sec-filings")
+        self.assertEqual(run["documents"], 4)
+        self.assertIsNone(run["elapsed_seconds"])
+        self.assertFalse(run["stages"])
+        for _ in range(8):
+            tick(self.c)
+        run = workflow(self.c, self.job, "first")
+        self.assertTrue(run["done"])
+        self.assertEqual(run["allocations_remaining"], 0)
+        self.assertEqual(
+            [s["kind"] for s in run["stages"]],
+            ["parsed", "candidates", "responses", "events"],
+        )
+        self.assertEqual(run["stages"][0]["completed"], 4)
+        self.assertEqual(run["stages"][1]["completed"], 4)
+        self.assertIsNone(run["stages"][2]["input_tps"])
+        self.assertIsNone(run["stages"][2]["input_tokens"])
+        self.assertGreater(run["elapsed_seconds"], 0)
+        self.assertEqual(
+            workflow(self.c, self.job, "first")["elapsed_seconds"],
+            run["elapsed_seconds"],
+        )
+        workflow(self.c, self.job, "second", "raw/sec-filings")
+        tick(self.c)
+        other = workflow(self.c, self.job, "second")
+        self.assertGreater(other["remaining_seconds"], 0)
+        self.assertEqual(len(other["stages"]), 1)
+        self.assertNotEqual(other["execution_id"], run["stages"][0]["execution_id"])
+        workflow(self.c, self.job, "second", cancel=True)
+        tick(self.c)
+        self.assertTrue(workflow(self.c, self.job, "second")["done"])
+
+    def test_openrouter_controller_workflow(self):
+        import httpx
+
+        from cleaner.control import InferencePool, tick, workflow
+        from cleaner.openrouter import MODEL, OpenRouter, cost
+        from cleaner.queue import J
+        from cleaner.service import LOCAL
+
+        calls = []
+
+        def endpoint(request):
+            calls.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "model": MODEL,
+                    "service_tier": "flex",
+                    "choices": [
+                        {
+                            "message": {"content": '{"events":[]}'},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 10},
+                },
+            )
+
+        pool = InferencePool(
+            OpenRouter("test-key", transport=httpx.MockTransport(endpoint))
+        )
+        self.addCleanup(pool.close)
+        with self.c.db() as db:
+            db.execute(
+                "update cleaning_jobs set policy=%s where id=%s",
+                (J(dict(LOCAL, external_inference=True, paid=True)), self.job),
+            )
+            db.execute(
+                "update dataset_revisions set public_sec=true where job=%s", (self.job,)
+            )
+        workflow(self.c, self.job, "router", "raw/sec-filings")
+        for _ in range(14):
+            tick(self.c, inference=pool)
+            for future in pool.pending:
+                future.result(timeout=10)
+            run = workflow(self.c, self.job, "router")
+            if run["done"]:
+                break
+        self.assertEqual(run["state"], "SUCCEEDED", run.get("error"))
+        api = run["stages"][2]
+        self.assertTrue(calls)
+        self.assertEqual(api["model"], MODEL)
+        self.assertEqual(api["compute"], "api")
+        self.assertEqual(api["tier"], "flex")
+        self.assertEqual(api["requests"], len(calls))
+        self.assertEqual(api["planned_requests"], len(calls))
+        self.assertNotIn("test-key", str(run))
+        self.assertEqual(run["allocations_remaining"], 0)
+        info = self.c.status(self.job, api["execution_id"])
+        self.assertAlmostEqual(info["spent_usd"], cost(200, 10) * len(calls))
+        self.assertGreater(info["plan"]["reserve_usd"], info["spent_usd"])
+        args = {
+            "script": "scripts/extract_acquisitions.py",
+            "input": "runs/router/candidates",
+            "output": "new",
+            "constraints": {"max_cost_usd": 1e-9},
+        }
+        self.assertFalse(self.c.submit(self.job, "estimate", args, dry=True)["allowed"])
+        with self.c.db() as db:
+            db.execute(
+                "update dataset_revisions set public_sec=false where job=%s",
+                (self.job,),
+            )
+        with self.assertRaisesRegex(ValueError, "External inference disabled"):
+            self.c.submit(self.job, "private", args)
+
+    def test_inference_telemetry(self):
+        from fastapi.testclient import TestClient
+
+        from cleaner.api import app_for
+        from cleaner.contracts import digest
+        from cleaner.control import advance, tick, workflow
+        from cleaner.service import LOCAL
+        from cleaner.telemetry import stages
+        from cleaner.worker import perform
+
+        workflow(self.c, self.job, "metrics", "raw/sec-filings")
+        for _ in range(4):
+            tick(self.c)
+        advance(self.c)
+        self.eid = workflow(self.c, self.job, "metrics")["execution_id"]
+        with self.c.db() as db:
+            e = db.execute(
+                "select * from processing_executions where id=%s", (self.eid,)
+            ).fetchone()
+        self.c.schedule(e, LOCAL)
+        # Exercise the live usage path without starting a paid provider.
+        with self.c.db() as db:
+            db.execute(
+                """update processing_executions set spec=jsonb_set(
+                spec,'{profile,revision}',to_jsonb('test-model'::text)) where id=%s""",
+                (self.eid,),
+            )
+            self.assertEqual(stages(db, self.job + 1, [self.eid]), [])
+        session = self.token()
+        task = self.c.claim(session)
+        lease = (session, task["n"], task["generation"])
+        items, key, _ = self.c.objects(*lease)
+        client = TestClient(app_for(self.c, {}))
+
+        def report(usage, generation=task["generation"]):
+            return client.post(
+                "/workers/usage",
+                headers={"Authorization": "Bearer " + session},
+                json={"n": task["n"], "generation": generation, "usage": usage},
+            ).status_code
+
+        def read():
+            with self.c.db() as db:
+                return stages(db, self.job, [self.eid])[0]
+
+        self.assertEqual(read()["compute"], "api")
+        self.assertGreater(read()["prompt_tokens"], 0)
+        self.assertIsNone(read()["input_tps"])
+        counts = {
+            "requests": 1,
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "seconds": 2.0,
+        }
+        self.assertEqual(report(counts, generation=0), 409)
+        self.assertEqual(report(counts), 200)
+        self.assertEqual(report(dict(counts, output_tokens=0)), 200)
+        self.assertEqual(read()["input_tps"], 50)
+        self.assertEqual(read()["output_tps"], 10)
+        self.assertEqual(report(dict(counts, seconds=-1)), 409)
+        reports = []
+        data = perform(
+            task,
+            items,
+            self.c.store.get,
+            infer=lambda req: ({"events": []}, [120, 30], "stop"),
+            report=reports.append,
+        )
+        self.assertEqual(reports[0]["input_tokens"], 120)
+        self.c.store.put(key, data)
+        receipt = self.c.complete(*lease, digest(data))
+        self.assertEqual(report(counts), 409)
+        actual = read()
+        self.assertEqual(actual["input_tokens"], receipt["covered"] * 120)
+        self.assertEqual(actual["output_tokens"], receipt["covered"] * 30)
+        self.assertAlmostEqual(actual["input_tps"] / actual["output_tps"], 4)
+        self.assertEqual(actual["processing"], 0)
+        self.assertEqual(actual["completed"], actual["total"])
+        self.c.cancel(self.job, self.eid)
+
     def test_replay(self):
         self.schedule()
         self.assertEqual(
@@ -147,7 +339,7 @@ class Durable(unittest.TestCase):
                     encode([dict(doc) | ref | {"document_id": str(i)}]),
                 )
                 db.execute(
-                    "insert into processing_shards(execution,n,weight,manifest) values(%s,%s,1,%s)",
+                    "insert into processing_shards(execution,n,units,weight,manifest) values(%s,%s,1,1,%s)",
                     (self.eid, i, Jsonb(m)),
                 )
 
@@ -286,7 +478,7 @@ class Durable(unittest.TestCase):
                     "output": dest,
                 }
                 if dest == "responses":
-                    res = mcp.submit_gpu_job(**args, model="extraction-small")
+                    res = mcp.submit_inference_job(**args)
                 else:
                     res = mcp.submit_cpu_job(**args)
                 ids.append(res["execution_id"])
@@ -312,26 +504,26 @@ class Durable(unittest.TestCase):
         self.schedule()
         with self.c.db() as db:
             db.execute(
-                "update worker_allocations set provider='runpod' where execution=%s",
+                "update worker_allocations set provider='batch' where execution=%s",
                 (self.eid,),
             )
-        pod = Mock()
-        pod.launch.side_effect = TimeoutError()
-        pod.find.return_value = "provider-id"
-        cloud = Cloud({"runpod": pod}, "https://test.invalid", True)
+        batch = Mock()
+        batch.launch.side_effect = TimeoutError()
+        batch.find.return_value = "provider-id"
+        cloud = Cloud({"batch": batch}, "https://test.invalid", True)
         with self.assertLogs(level="ERROR"):
             cloud.reconcile(self.c)
         cloud.reconcile(self.c)
-        self.assertEqual(pod.launch.call_count, 1)
+        self.assertEqual(batch.launch.call_count, 1)
         self.c.cancel(self.job, self.eid)
-        pod.stop.return_value = False
+        batch.stop.return_value = False
         with self.assertLogs(level="ERROR"):
             tick(self.c, cloud, True)
         self.assertEqual(self.c.status(self.job, self.eid)["allocations_remaining"], 1)
-        pod.stop.return_value = True
+        batch.stop.return_value = True
         tick(self.c, cloud, True)
         self.assertEqual(self.c.status(self.job, self.eid)["allocations_remaining"], 0)
-        pod.stop.assert_called_with("provider-id")
+        batch.stop.assert_called_with("provider-id")
 
     def test_publication_race(self):
         from cleaner.control import tick
@@ -427,7 +619,7 @@ class Durable(unittest.TestCase):
             )
         self.assertEqual(*results)
 
-    def test_no_hit_skips_gpu(self):
+    def test_no_hit_skips_inference(self):
         from cleaner.control import tick, workflow
         from cleaner.fixture import documents
 
@@ -448,66 +640,6 @@ class Durable(unittest.TestCase):
 
 
 class Providers(unittest.TestCase):
-    def test_capacity_race(self):
-        import json
-
-        import httpx
-
-        from cleaner.providers import RunPod
-
-        calls = []
-
-        def route(r):
-            if r.url.path.endswith("gpus"):
-                return httpx.Response(
-                    200,
-                    json={
-                        "gpus": [
-                            {
-                                "id": card,
-                                "memory": 24,
-                                "secure": True,
-                                "price": {"secure": price},
-                                "dataCenters": [{"id": "US", "availability": "HIGH"}],
-                            }
-                            for card, price in [
-                                ("a", 0.4),
-                                ("b", 0.5),
-                                ("c", 2),
-                                ("d", 0.1),
-                            ]
-                        ]
-                    },
-                )
-            if r.method == "POST":
-                calls.append(json.loads(r.content)["gpu"]["id"])
-                if calls == ["a"]:
-                    return httpx.Response(400, text="No capacity")
-                return httpx.Response(201, json={"id": "pod"})
-            if r.method == "DELETE":
-                return httpx.Response(204)
-            return httpx.Response(404)
-
-        client = httpx.Client(
-            base_url="https://test.invalid/v2/", transport=httpx.MockTransport(route)
-        )
-        p = RunPod("fake", client)
-        profile = {
-            "cuda": "12.8",
-            "cards": ["a", "b", "c"],
-            "min_gib": 22,
-            "storage_hourly": 0.01,
-            "locations": ["US"],
-            "image": "gpu@sha256:" + "a" * 64,
-            "disk": 50,
-        }
-        self.assertEqual(
-            p.launch({"spec": {"profile": profile}, "id": "name", "rate": 0.6}, {}),
-            "pod",
-        )
-        self.assertEqual(calls, ["a", "b"])
-        self.assertTrue(p.stop("pod"))
-
     def test_agent_wakes_and_resumes(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -638,7 +770,7 @@ class Providers(unittest.TestCase):
             set(schemas),
             {
                 "submit_cpu_job",
-                "submit_gpu_job",
+                "submit_inference_job",
                 "inspect_dataset",
                 "estimate_job_cost",
                 "cancel_job",
@@ -646,9 +778,11 @@ class Providers(unittest.TestCase):
                 "publish_dataset",
             },
         )
+        for name in ("submit_inference_job", "estimate_job_cost"):
+            self.assertNotIn("model", schemas[name]["properties"])
         self.assertEqual(
-            set(schemas["submit_gpu_job"]["required"]),
-            {"script", "model", "input", "output"},
+            set(schemas["submit_inference_job"]["required"]),
+            {"script", "input", "output"},
         )
         self.assertEqual(
             set(schemas["submit_cpu_job"]["required"]), {"script", "input", "output"}
